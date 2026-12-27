@@ -27,7 +27,7 @@ export function base64ToBuffer(base64: string): Uint8Array {
  */
 export async function deriveKey(pin: string, salt: Uint8Array): Promise<CryptoKey> {
   const enc = new TextEncoder();
-  const keyMaterial = await window.crypto.subtle.importKey(
+  const keyMaterial = await crypto.subtle.importKey(
     "raw",
     enc.encode(pin),
     { name: "PBKDF2" },
@@ -35,7 +35,7 @@ export async function deriveKey(pin: string, salt: Uint8Array): Promise<CryptoKe
     ["deriveKey"]
   );
 
-  return window.crypto.subtle.deriveKey(
+  return crypto.subtle.deriveKey(
     {
       name: "PBKDF2",
       salt: salt as BufferSource,
@@ -49,56 +49,19 @@ export async function deriveKey(pin: string, salt: Uint8Array): Promise<CryptoKe
   );
 }
 
-/**
- * Encrypt ArrayBuffer using AES-256-GCM
- */
-export async function encryptBuffer(
-  buffer: ArrayBuffer,
-  pin: string
-): Promise<{ cipherBase64: string; ivBase64: string; saltBase64: string }> {
-  const salt = window.crypto.getRandomValues(new Uint8Array(16));
-  const iv = window.crypto.getRandomValues(new Uint8Array(12));
-  const key = await deriveKey(pin, salt);
-
-  const ciphertext = await window.crypto.subtle.encrypt(
-    {
-      name: "AES-GCM",
-      iv,
-    },
-    key,
-    buffer
-  );
-
-  return {
-    cipherBase64: bufferToBase64(ciphertext),
-    ivBase64: bufferToBase64(iv),
-    saltBase64: bufferToBase64(salt),
-  };
+export interface SealedData {
+  ciphertext: ArrayBuffer;
+  iv: Uint8Array<ArrayBuffer>;
 }
 
-/**
- * Decrypt AES-256-GCM ciphertext to ArrayBuffer
- */
-export async function decryptBuffer(
-  cipherBase64: string,
-  ivBase64: string,
-  saltBase64: string,
-  pin: string
-): Promise<ArrayBuffer> {
-  const ciphertext = base64ToBuffer(cipherBase64);
-  const iv = base64ToBuffer(ivBase64);
-  const salt = base64ToBuffer(saltBase64);
+export async function seal(data: ArrayBuffer, key: CryptoKey): Promise<SealedData> {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ciphertext = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, data);
+  return { ciphertext, iv };
+}
 
-  const key = await deriveKey(pin, salt);
-
-  return window.crypto.subtle.decrypt(
-    {
-      name: "AES-GCM",
-      iv: iv as BufferSource,
-    },
-    key,
-    ciphertext as BufferSource
-  );
+export async function unseal({ ciphertext, iv }: SealedData, key: CryptoKey) {
+  return crypto.subtle.decrypt({ name: "AES-GCM", iv }, key, ciphertext);
 }
 
 /**
@@ -108,14 +71,14 @@ export async function hashPin(
   pin: string,
   existingSalt?: string
 ): Promise<{ hash: string; salt: string }> {
-  const saltBytes = existingSalt ? base64ToBuffer(existingSalt) : window.crypto.getRandomValues(new Uint8Array(16));
+  const saltBytes = existingSalt ? base64ToBuffer(existingSalt) : crypto.getRandomValues(new Uint8Array(16));
   const enc = new TextEncoder();
   const pinBytes = enc.encode(pin);
   const combined = new Uint8Array(saltBytes.length + pinBytes.length);
   combined.set(saltBytes, 0);
   combined.set(pinBytes, saltBytes.length);
 
-  const hashBuffer = await window.crypto.subtle.digest("SHA-256", combined);
+  const hashBuffer = await crypto.subtle.digest("SHA-256", combined);
   return {
     hash: bufferToBase64(hashBuffer),
     salt: bufferToBase64(saltBytes),
@@ -151,8 +114,8 @@ export async function registerBiometrics(username: string): Promise<string | nul
   if (typeof window === "undefined" || !window.PublicKeyCredential) return null;
 
   try {
-    const challenge = window.crypto.getRandomValues(new Uint8Array(32));
-    const userId = window.crypto.getRandomValues(new Uint8Array(16));
+    const challenge = crypto.getRandomValues(new Uint8Array(32));
+    const userId = crypto.getRandomValues(new Uint8Array(16));
 
     const credential = (await navigator.credentials.create({
       publicKey: {
@@ -190,7 +153,7 @@ export async function authenticateBiometrics(credentialIdBase64: string): Promis
   if (typeof window === "undefined" || !navigator.credentials) return false;
 
   try {
-    const challenge = window.crypto.getRandomValues(new Uint8Array(32));
+    const challenge = crypto.getRandomValues(new Uint8Array(32));
     const rawId = base64ToBuffer(credentialIdBase64);
 
     const assertion = await navigator.credentials.get({
@@ -213,4 +176,3 @@ export async function authenticateBiometrics(credentialIdBase64: string): Promis
     return false;
   }
 }
-

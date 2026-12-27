@@ -2,18 +2,16 @@
 
 import { useState } from "react";
 import {
-  Shield,
   Eye,
   Download,
   Share2,
   Trash2,
   WifiOff,
-  Clock,
   User,
   Laptop,
   CheckCircle2,
 } from "lucide-react";
-import type { VaultAuditEntry, VaultAuditAction } from "@/lib/vault/types";
+import type { VaultAuditAction } from "@/lib/vault/types";
 import { Modal, Button, Badge } from "@/components/ui";
 import { useVault } from "@/lib/vault/store";
 
@@ -46,7 +44,7 @@ export function VaultAuditModal({ open, onClose }: Props) {
       <div className="space-y-4 pt-2">
         <div className="flex items-center justify-between">
           <p className="text-xs text-muted">
-            Immutable log of all interactions, views, downloads, and shares with your vault documents.
+            Up to 100 recent events on this device.
           </p>
           <Badge variant="soft" className="text-[10px]">
             {auditLogs.length} events logged
@@ -128,4 +126,3 @@ export function VaultAuditModal({ open, onClose }: Props) {
     </Modal>
   );
 }
-

@@ -158,8 +158,8 @@ export function Img({
   className?: string;
   emoji?: string;
 }) {
-  const [broken, setBroken] = useState(false);
-  if (broken) {
+  const [broken, setBroken] = useState<string>();
+  if (broken === src) {
     return (
       <div className={cn("flex items-center justify-center bg-gradient-to-br from-teal-500/25 via-indigo-500/15 to-pink-500/20", className)}>
         <span className="text-4xl opacity-70">{emoji}</span>
@@ -167,12 +167,14 @@ export function Img({
     );
   }
   return (
+    // Remote travel photos and temporary blob URLs must load directly in the browser.
+    // eslint-disable-next-line @next/next/no-img-element
     <img
       src={src}
       alt={alt}
       className={className}
       loading="lazy"
-      onError={() => setBroken(true)}
+      onError={() => setBroken(src)}
     />
   );
 }
@@ -215,6 +217,9 @@ export function Modal({
         >
           <div className="absolute inset-0 bg-black/55 backdrop-blur-sm" onClick={onClose} />
           <motion.div
+            role="dialog"
+            aria-modal="true"
+            aria-label={title}
             initial={{ y: 40, opacity: 0, scale: 0.98 }}
             animate={{ y: 0, opacity: 1, scale: 1 }}
             exit={{ y: 30, opacity: 0, scale: 0.98 }}

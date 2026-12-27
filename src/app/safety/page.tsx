@@ -5,15 +5,9 @@ import {
   ShieldAlert,
   PhoneCall,
   HeartPulse,
-  Building2,
   Languages,
-  Eye,
-  AlertCircle,
-  MapPin,
-  ExternalLink,
-  Lock,
 } from "lucide-react";
-import { Button, Badge, Modal, Input, Select } from "@/components/ui";
+import { Button, Badge, Modal, Input } from "@/components/ui";
 import { useVault } from "@/lib/vault/store";
 import { useApp } from "@/lib/store";
 
@@ -44,15 +38,42 @@ const EMERGENCY_PHRASES = [
   { english: "I am allergic to penicillin and peanuts", local: "Mujhe penicillin aur moongfali se allergy hai", phonetic: "Moo-jhay penicillin aur moong-fa-lee say allergy hai" },
 ];
 
+const EMPTY_PROFILE = { name: "", blood: "", allergies: "", contact: "", phone: "" };
+const PROFILE_KEY = "yatri_emergency_card_v1";
+
 export default function SafetyHubPage() {
-  const { documents } = useVault();
+  const hydrated = useApp((s) => s.hydrated);
+  return hydrated ? <SafetyHub /> : null;
+}
+
+function SafetyHub() {
+  const { documents, isLocked } = useVault();
   const { toast } = useApp();
 
   const [selectedCountry, setSelectedCountry] = useState<string>("India");
   const [medicalCardOpen, setMedicalCardOpen] = useState(false);
 
-  // Grab active insurance from Vault if available
-  const insuranceDoc = documents.find((d) => d.category === "insurance");
+  const [profile, setProfile] = useState(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(PROFILE_KEY) ?? "null");
+      if (saved && Object.keys(EMPTY_PROFILE).every((key) => typeof saved[key] === "string")) {
+        return saved as typeof EMPTY_PROFILE;
+      }
+    } catch { /* Start with a blank card. */ }
+    return EMPTY_PROFILE;
+  });
+  const [draft, setDraft] = useState(profile);
+  const [editing, setEditing] = useState(false);
+  const insuranceDoc = isLocked ? undefined : documents.find((d) => d.category === "insurance");
+  const save = () => {
+    try {
+      localStorage.setItem(PROFILE_KEY, JSON.stringify(draft));
+      setProfile(draft);
+      setEditing(false);
+    } catch {
+      toast("Card was not saved", "Check device storage.", "error");
+    }
+  };
 
   const currentCountryInfo =
     EMERGENCY_DIRECTORIES.find((c) => c.country === selectedCountry) || EMERGENCY_DIRECTORIES[0];
@@ -72,11 +93,11 @@ export default function SafetyHubPage() {
                   Emergency Hub & Offline Safety
                 </h1>
                 <Badge variant="green" className="text-[10px]">
-                  100% Offline Accessible
+                  Local directory
                 </Badge>
               </div>
               <p className="text-xs text-muted mt-0.5">
-                Instant emergency numbers, paramedic medical card, embassy contacts, and rescue phrases.
+                Instant emergency numbers, paramedic medical card, and Hindi phrases.
               </p>
             </div>
           </div>
@@ -86,7 +107,7 @@ export default function SafetyHubPage() {
           <Button
             size="sm"
             variant="danger"
-            onClick={() => setMedicalCardOpen(true)}
+            onClick={() => { setDraft(profile); setEditing(!profile.name); setMedicalCardOpen(true); }}
             className="shadow-sm"
           >
             <HeartPulse size={14} />
@@ -178,7 +199,7 @@ export default function SafetyHubPage() {
 
           {/* Tourist Helpline */}
           <a
-            href={`tel:${currentCountryInfo.tourist}`}
+            href={`tel:${currentCountryInfo.tourist.replace(/\s/g, "")}`}
             className="group flex flex-col justify-between rounded-2xl border border-line bg-card p-5 hover:border-accent hover:shadow-lg transition-all"
           >
             <div className="flex items-center justify-between">
@@ -189,7 +210,7 @@ export default function SafetyHubPage() {
             </div>
             <div className="mt-4">
               <p className="text-2xl font-black text-fg">{currentCountryInfo.tourist}</p>
-              <p className="text-[11px] text-muted mt-1">24x7 Multi-language support</p>
+
             </div>
           </a>
         </div>
@@ -199,7 +220,7 @@ export default function SafetyHubPage() {
       <div className="mt-8 rounded-3xl border border-line bg-card p-6 shadow-sm">
         <div className="flex items-center gap-2 mb-4">
           <Languages size={18} className="text-accent" />
-          <h2 className="text-sm font-bold text-fg">Offline Medical & Emergency Phrases</h2>
+          <h2 className="text-sm font-bold text-fg">Hindi Medical & Emergency Phrases</h2>
         </div>
 
         <div className="space-y-3">
@@ -239,33 +260,56 @@ export default function SafetyHubPage() {
         title="Paramedic & First-Responder Medical Card"
         size="md"
       >
+        {editing ? (
+          <div className="space-y-3">
+            <p className="text-sm">Enter your details. This card is stored unencrypted in this browser so it can be read without the Vault PIN.</p>
+            {([
+              ["name", "Name"], ["blood", "Blood group"], ["allergies", "Allergies"],
+              ["contact", "Emergency contact"], ["phone", "Contact phone"],
+            ] as const).map(([key, label]) => (
+              <label key={key} className="block text-sm">
+                {label}
+                <Input value={draft[key]} onChange={(e) => setDraft({ ...draft, [key]: e.target.value })} />
+              </label>
+            ))}
+            <Button onClick={save} disabled={!draft.name.trim()}>Save card</Button>
+            <Button variant="ghost" onClick={() => {
+              try {
+                localStorage.removeItem(PROFILE_KEY);
+                setDraft(EMPTY_PROFILE);
+                setProfile(EMPTY_PROFILE);
+                setMedicalCardOpen(false);
+              } catch { toast("Could not clear card", undefined, "error"); }
+            }}>Clear card</Button>
+          </div>
+        ) : (
         <div className="space-y-4 pt-2">
           <div className="rounded-2xl border-2 border-danger bg-danger/10 p-4 text-center">
             <p className="text-[10px] font-black uppercase tracking-widest text-danger">
               EMERGENCY MEDICAL PROFILE · SHOW TO FIRST RESPONDERS
             </p>
-            <h2 className="text-2xl font-extrabold text-fg mt-1">Pratham Prajapati</h2>
-            <p className="text-xs text-muted">Born: 1998 · Indian Citizen</p>
+            <h2 className="text-2xl font-extrabold text-fg mt-1">{profile.name}</h2>
+
           </div>
 
           <div className="grid grid-cols-2 gap-3 text-xs">
             <div className="rounded-xl border border-line bg-card2 p-3">
               <span className="text-[10px] uppercase font-bold text-muted">Blood Group</span>
-              <p className="text-lg font-black text-danger mt-0.5">O Positive (O+)</p>
+              <p className="text-lg font-black text-danger mt-0.5">{profile.blood || "Not specified"}</p>
             </div>
 
             <div className="rounded-xl border border-line bg-card2 p-3">
               <span className="text-[10px] uppercase font-bold text-muted">Allergies</span>
-              <p className="text-xs font-bold text-fg mt-1">Penicillin, Peanuts</p>
+              <p className="text-xs font-bold text-fg mt-1">{profile.allergies || "Not specified"}</p>
             </div>
           </div>
 
           <div className="rounded-xl border border-line bg-card2 p-3 text-xs">
             <span className="text-[10px] uppercase font-bold text-muted">Emergency ICE Contact</span>
-            <p className="font-bold text-fg mt-0.5">Rajesh Prajapati (Father)</p>
-            <a href="tel:+919876543210" className="text-accent font-mono font-semibold block mt-0.5">
-              +91 98765 43210
-            </a>
+            <p className="font-bold text-fg mt-0.5">{profile.contact || "Not specified"}</p>
+            {profile.phone && <a href={`tel:${profile.phone.replace(/[^+\d]/g, "")}`} className="text-accent font-mono">
+              {profile.phone}
+            </a>}
           </div>
 
           {insuranceDoc && (
@@ -275,19 +319,19 @@ export default function SafetyHubPage() {
               </span>
               <p className="font-bold text-fg mt-0.5">{insuranceDoc.name}</p>
               <p className="font-mono text-[11px] text-muted">
-                Policy #{insuranceDoc.documentNumber || "POL-019948271"} · 24x7 SOS: +91 1800 266 7780
+                {insuranceDoc.documentNumber && `Policy #${insuranceDoc.documentNumber}`}
               </p>
             </div>
           )}
 
           <div className="flex justify-end pt-3 border-t border-line">
+            <Button size="sm" variant="ghost" onClick={() => setEditing(true)}>Edit card</Button>
             <Button size="sm" onClick={() => setMedicalCardOpen(false)}>
               Done
             </Button>
           </div>
-        </div>
+        </div>)}
       </Modal>
     </div>
   );
 }
-

@@ -1,17 +1,12 @@
 "use client";
 
-import { motion } from "framer-motion";
 import {
   Train,
-  Clock,
-  MapPin,
-  CheckCircle2,
   Gauge,
   Navigation,
-  Sparkles,
 } from "lucide-react";
 import type { TrainInfo } from "@/lib/flights/types";
-import { Badge, Button } from "@/components/ui";
+import { Badge } from "@/components/ui";
 
 interface Props {
   train: TrainInfo;
@@ -34,7 +29,7 @@ export function TrainTrackerCard({ train }: Props) {
               </Badge>
             </div>
             <p className="text-xs text-muted">
-              PNR: <strong className="text-fg font-mono">{train.pnr}</strong> · Indian Railways
+              {train.date} · Indian Railways
             </p>
           </div>
         </div>
@@ -42,7 +37,7 @@ export function TrainTrackerCard({ train }: Props) {
         <div className="flex items-center gap-2">
           <Badge variant="green" className="text-xs px-3 py-1">
             <span className="h-1.5 w-1.5 rounded-full bg-current animate-pulse mr-1" />
-            Live Running · On Time
+            Simulated status
           </Badge>
         </div>
       </div>
@@ -79,7 +74,7 @@ export function TrainTrackerCard({ train }: Props) {
           Station Route & Platform Tracker
         </p>
         <div className="relative pl-6 space-y-4 before:absolute before:left-2 before:top-2 before:bottom-2 before:w-0.5 before:bg-line">
-          {train.stations.map((st, idx) => (
+          {train.stations.map((st) => (
             <div key={st.code} className="relative flex items-center justify-between text-xs">
               <span
                 className={`absolute -left-6 top-1/2 -translate-y-1/2 grid h-4 w-4 place-items-center rounded-full border-2 bg-card ${
@@ -125,7 +120,7 @@ export function TrainTrackerCard({ train }: Props) {
                   : "border-line bg-card2 text-muted"
               }`}
             >
-              {c} {c === "C3" && "★ Your Seat"}
+              {c} {c === "C3" && "★ Sample coach"}
             </span>
           ))}
         </div>
@@ -133,4 +128,3 @@ export function TrainTrackerCard({ train }: Props) {
     </div>
   );
 }
-

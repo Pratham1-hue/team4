@@ -45,18 +45,15 @@ function Toggle({ on, onChange }: { on: boolean; onChange: (v: boolean) => void 
 export default function ProfilePage() {
   const router = useRouter();
   const { preferences, savePreferences, trips, toast } = useApp();
-  const [form, setForm] = useState(preferences);
-  const [rates, setRates] = useState<Record<string, number> | null>(null);
-
-  useEffect(() => {
-    setForm(preferences);
-  }, [preferences]);
+  const [draft, setForm] = useState<typeof preferences | null>(null);
+  const form = draft ?? preferences;
+  const [rates, setRates] = useState<Record<string, number> | null>();
 
   useEffect(() => {
     fetch("/api/rates?base=INR")
       .then((r) => r.json())
       .then((d: { rates?: Record<string, number> }) => setRates(d.rates ?? null))
-      .catch(() => {});
+      .catch(() => setRates(null));
   }, []);
 
   const stats = useMemo(() => {
@@ -261,7 +258,7 @@ export default function ProfilePage() {
                       <span className="font-bold text-fg">{v.toFixed(v < 0.1 ? 4 : 2)} {k}</span>
                     </div>
                   ))}
-              {!rates && <div className="text-[11px] text-muted">Loading rates…</div>}
+              {!rates && <div className="text-[11px] text-muted">{rates === null ? "Rates unavailable" : "Loading rates…"}</div>}
             </div>
             <div className="mt-2 text-[9px] text-muted">Indicative rates via open.er-api.com</div>
           </Card>

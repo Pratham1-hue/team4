@@ -21,12 +21,18 @@ export function WeatherStrip({
   end: string;
   compact?: boolean;
 }) {
+  const [attempt, setAttempt] = useState(0);
+  return <WeatherResult key={JSON.stringify([lat, lng, city, start, end, attempt])}
+    {...{ lat, lng, city, start, end, compact }} retry={() => setAttempt((n) => n + 1)} />;
+}
+
+function WeatherResult({ lat, lng, city, start, end, compact, retry }:
+  Parameters<typeof WeatherStrip>[0] & { retry: () => void }) {
   const [data, setData] = useState<WeatherResponse | null>(null);
   const [state, setState] = useState<"loading" | "ok" | "error">("loading");
 
   useEffect(() => {
     const ctrl = new AbortController();
-    setState("loading");
     const params = new URLSearchParams({
       lat: String(lat),
       lng: String(lng),
@@ -66,7 +72,7 @@ export function WeatherStrip({
       <div className="flex items-center gap-2 rounded-xl border border-line bg-card2 px-3 py-2 text-xs text-muted">
         <Info size={14} className="text-accent" />
         Weather unavailable right now — check again closer to your dates.
-        <button onClick={() => setState("loading")} className="ml-auto text-accent" aria-label="Retry weather">
+        <button onClick={retry} className="ml-auto text-accent" aria-label="Retry weather">
           <RefreshCw size={13} />
         </button>
       </div>
@@ -98,12 +104,12 @@ export function WeatherStrip({
           <div>
             <div className="text-sm font-bold text-fg">Weather in {data.city}</div>
             <div className="text-[11px] text-muted">
-              {data.source === "forecast" ? "Live 16-day forecast" : "Typical weather from last year"} · Open-Meteo
+              {data.daily.length} days · {data.attribution}
             </div>
           </div>
         </div>
         <Badge variant={data.source === "forecast" ? "green" : "outline"}>
-          {data.source === "forecast" ? "Forecast" : "Historical average"}
+          {data.source === "forecast" ? "Forecast" : "Historical"}
         </Badge>
       </div>
 
@@ -127,12 +133,12 @@ export function WeatherStrip({
         <div className="mt-3 flex items-start gap-2 rounded-xl bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-400">
           <CloudRain size={14} className="mt-0.5 shrink-0" />
           <span>
-            Rain likely on {rainyDays.slice(0, 2).map((d) => formatDate(d.date, { weekday: "long" })).join(" and ")}. I&apos;ll keep an indoor backup ready for those days.
+            {data.source === "forecast" ? "Precipitation forecast" : "Historical precipitation"} on {rainyDays.slice(0, 2).map((d) => formatDate(d.date, { weekday: "long" })).join(" and ")}. Consider an indoor backup.
           </span>
         </div>
       )}
 
-      <div className="mt-2 text-[10px] text-muted">{data.attribution} · updated {new Date(data.fetchedAt).toLocaleString()}</div>
+      <div className="mt-2 text-[10px] text-muted">Updated {new Date(data.fetchedAt).toLocaleString()}</div>
     </div>
   );
 }

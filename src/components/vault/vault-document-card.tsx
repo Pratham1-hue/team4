@@ -1,47 +1,34 @@
 "use client";
 
-import { useState } from "react";
+import type { VaultDocument } from "@/lib/vault/types";
 import {
   FileText,
-  Calendar,
-  Shield,
   WifiOff,
   Share2,
   Trash2,
   Eye,
   AlertTriangle,
-  CheckCircle,
-  ExternalLink,
-  Lock,
-  Download,
   Building,
   Plane,
   CreditCard,
   HeartPulse,
 } from "lucide-react";
-import type { VaultDocument } from "@/lib/vault/types";
 import { Badge, Button, IconButton } from "@/components/ui";
-import { useVault } from "@/lib/vault/store";
-import { useApp } from "@/lib/store";
-import { cn } from "@/lib/utils";
 
 interface Props {
   doc: VaultDocument;
+  today: number;
   onView: (doc: VaultDocument) => void;
   onShare: (doc: VaultDocument) => void;
   onDelete: (doc: VaultDocument) => void;
 }
 
-export function VaultDocumentCard({ doc, onView, onShare, onDelete }: Props) {
-  const { toggleOffline } = useVault();
-  const { toast } = useApp();
-  const [isUpdatingOffline, setIsUpdatingOffline] = useState(false);
-
+export function VaultDocumentCard({ doc, today, onView, onShare, onDelete }: Props) {
   // Expiry calculation
   let expiryInfo: { label: string; variant: "green" | "gold" | "red" | "soft"; urgent?: boolean } | null = null;
   if (doc.expiryDate) {
     const target = new Date(doc.expiryDate).getTime();
-    const diffDays = Math.ceil((target - Date.now()) / (1000 * 60 * 60 * 24));
+    const diffDays = Math.ceil((target - today) / (1000 * 60 * 60 * 24));
 
     if (diffDays < 0) {
       expiryInfo = { label: `Expired ${Math.abs(diffDays)}d ago`, variant: "red", urgent: true };
@@ -64,21 +51,6 @@ export function VaultDocumentCard({ doc, onView, onShare, onDelete }: Props) {
     other: FileText,
   };
   const CategoryIcon = categoryIcons[doc.category] || FileText;
-
-  const handleToggleOffline = async (e: React.MouseEvent) => {
-    e.stopPropagation();
-    setIsUpdatingOffline(true);
-    try {
-      const state = await toggleOffline(doc.id);
-      toast(
-        state ? "Saved for offline access" : "Removed from offline cache",
-        state ? "Encrypted copy saved to device storage" : "Document will require connection",
-        "info"
-      );
-    } finally {
-      setIsUpdatingOffline(false);
-    }
-  };
 
   return (
     <div className="group relative flex flex-col justify-between rounded-2xl border border-line/80 bg-card p-4 transition-all duration-200 hover:border-accent/50 hover:shadow-lg">
@@ -113,34 +85,11 @@ export function VaultDocumentCard({ doc, onView, onShare, onDelete }: Props) {
           </div>
         </div>
 
-        {/* Thumbnail or File Preview */}
-        {doc.previewThumbnail ? (
-          <div
-            onClick={() => onView(doc)}
-            className="relative mb-3 h-28 w-full overflow-hidden rounded-xl border border-line bg-card2 cursor-pointer group-hover:opacity-95 transition-opacity"
-          >
-            <img
-              src={doc.previewThumbnail}
-              alt={doc.name}
-              className="h-full w-full object-cover"
-            />
-            <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-transparent opacity-0 group-hover:opacity-100 transition-opacity flex items-end p-2">
-              <span className="text-[11px] font-semibold text-white flex items-center gap-1">
-                <Eye size={12} /> Decrypt & View
-              </span>
-            </div>
-          </div>
-        ) : (
-          <div
-            onClick={() => onView(doc)}
-            className="mb-3 flex h-20 w-full items-center justify-center rounded-xl border border-dashed border-line bg-card2/50 cursor-pointer hover:bg-card2 transition-colors"
-          >
-            <div className="flex items-center gap-2 text-muted">
-              <FileText size={20} className="text-accent" />
-              <span className="text-xs font-medium">Click to Decrypt Document</span>
-            </div>
-          </div>
-        )}
+        <button type="button" onClick={() => onView(doc)}
+          className="mb-3 flex h-20 w-full items-center justify-center gap-2 rounded-xl border border-dashed border-line bg-card2/50 text-xs hover:bg-card2">
+          <FileText size={20} className="text-accent" />
+          {doc.isOffline ? "Decrypt and view" : "Original unavailable · upload again"}
+        </button>
 
         {/* Title and Details */}
         <h3
@@ -184,6 +133,7 @@ export function VaultDocumentCard({ doc, onView, onShare, onDelete }: Props) {
           <Button
             size="sm"
             variant="outline"
+            disabled={!doc.isOffline}
             onClick={() => onShare(doc)}
             className="h-8 px-2.5 text-xs"
           >
@@ -193,20 +143,6 @@ export function VaultDocumentCard({ doc, onView, onShare, onDelete }: Props) {
         </div>
 
         <div className="flex items-center gap-1">
-          <IconButton
-            onClick={handleToggleOffline}
-            disabled={isUpdatingOffline}
-            title={doc.isOffline ? "Remove from offline storage" : "Make available offline"}
-            className={cn(
-              "h-8 w-8 text-xs",
-              doc.isOffline
-                ? "text-emerald-600 bg-emerald-500/10 border-emerald-500/20"
-                : "text-muted hover:text-fg"
-            )}
-          >
-            <WifiOff size={13} />
-          </IconButton>
-
           <IconButton
             onClick={() => onDelete(doc)}
             title="Permanent Delete"
@@ -219,4 +155,3 @@ export function VaultDocumentCard({ doc, onView, onShare, onDelete }: Props) {
     </div>
   );
 }
-

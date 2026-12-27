@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { motion } from "framer-motion";
 import { Search, Plus, MapPin, CalendarDays, Wallet, ArrowRight, Copy, Sparkles, Briefcase, Globe2, Route } from "lucide-react";
+import { localDate } from "@/lib/utils";
 import { useApp } from "@/lib/store";
 import { cn, dateRangeLabel, formatINR } from "@/lib/utils";
 import { AvatarStack, Badge, Button, Card, EmptyState, Img, Segmented, SectionHeading } from "@/components/ui";
@@ -22,7 +23,7 @@ export default function TripsPage() {
   const [filter, setFilter] = useState<"all" | "upcoming" | "past">("all");
   const [q, setQ] = useState("");
 
-  const today = new Date().toISOString().slice(0, 10);
+  const today = localDate();
 
   const filtered = useMemo(() => {
     return trips.filter((t) => {

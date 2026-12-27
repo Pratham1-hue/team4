@@ -1,11 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { AnimatePresence, motion } from "framer-motion";
 import {
-  ArrowRight,
   Check,
   ChevronRight,
   Compass,
@@ -16,11 +15,9 @@ import {
   RotateCcw,
   Send,
   Sparkles,
-  Sunrise,
   Wallet,
   CalendarDays,
   Users,
-  CloudSun,
   Trash2,
   Star,
 } from "lucide-react";
@@ -28,6 +25,8 @@ import { CITIES, IMG, PLACES, THEMES, placesByCity } from "@/lib/data";
 import { useApp } from "@/lib/store";
 import type { Place, ThemeId, Trip, ItineraryDay } from "@/lib/types";
 import {
+  addDays,
+  localDate,
   buildItinerary as makeItinerary,
   cn,
   computeCost,
@@ -36,13 +35,11 @@ import {
   uid,
 } from "@/lib/utils";
 import {
-  Avatar,
   Badge,
   Button,
   Card,
   EmptyState,
   Img,
-  Range,
   Segmented,
   Spinner,
   Stars,
@@ -75,6 +72,13 @@ interface Message {
   streaming?: boolean;
 }
 
+const DESTINATIONS: Chip[] = [
+  { label: "🇮🇳 Jaipur", value: "Jaipur, India" },
+  { label: "🌴 Bali", value: "Bali, Indonesia" },
+  { label: "🏖️ Goa", value: "Goa, India" },
+  { label: "🏯 Kyoto", value: "Kyoto, Japan" },
+  { label: "✨ Surprise me", value: "SURPRISE" },
+];
 const DAY_CHIPS: Chip[] = ["2", "3", "4", "5", "7"].map((d) => ({ label: `${d} days`, value: d }));
 const BUDGET_CHIPS: Chip[] = [
   { label: "₹25k", value: "25000" },
@@ -105,30 +109,44 @@ const toolLabel = (name: string) =>
 
 const parseMoney = (s: string) => {
   const t = s.toLowerCase().replace(/[₹,\s]/g, "");
-  const m = t.match(/(\d+(?:\.\d+)?)(k|l|lakh|m)?/);
+  const m = t.match(/^(?:inr|rs\.?)?(\d+(?:\.\d+)?)(k|l|lakhs?|m)?$/);
   if (!m) return null;
   let n = Number(m[1]);
   const unit = m[2];
   if (unit === "k") n *= 1000;
-  if (unit === "l" || unit === "lakh") n *= 100000;
+  if (unit === "l" || unit === "lakh" || unit === "lakhs") n *= 100000;
   if (unit === "m") n *= 1000000;
   return Math.round(n);
 };
 
 export default function PlanPage() {
+  const params = useSearchParams();
+  const hydrated = useApp((state) => state.hydrated);
+  if (!hydrated) return <p className="p-8 text-center">Opening planner…</p>;
+  return <Planner key={params.toString()} params={params} />;
+}
+
+function Planner({ params }: { params: ReturnType<typeof useSearchParams> }) {
   const router = useRouter();
+  const initialDest = params.get("dest")?.trim() ?? "";
+  const initialCity = CITIES.find((x) => initialDest.toLowerCase().split(",")[0] === x.name.toLowerCase());
+  const initialTheme = THEMES.find((t) => t.id === params.get("theme"));
+  const latitude = Number(params.get("lat"));
+  const longitude = Number(params.get("lng"));
+  const initialCoords = params.get("lat") && params.get("lng") && Math.abs(latitude) <= 90 && Math.abs(longitude) <= 180
+    ? { lat: latitude, lng: longitude } : null;
   const { addTrip, toast, preferences } = useApp();
 
   /* ---------------- trip draft ---------------- */
-  const [dest, setDest] = useState("");
-  const [country, setCountry] = useState("India");
-  const [coords, setCoords] = useState<{ lat: number; lng: number } | null>(null);
+  const [dest, setDest] = useState(initialDest);
+  const [country, setCountry] = useState(params.get("country") || initialCity?.country || "India");
+  const [coords, setCoords] = useState<{ lat: number; lng: number } | null>(initialCoords);
   const [days, setDays] = useState(3);
   const [budget, setBudget] = useState(50000);
   const [travellers, setTravellers] = useState(2);
-  const [theme, setTheme] = useState<ThemeId>("relaxation");
+  const [theme, setTheme] = useState<ThemeId>(initialTheme?.id ?? "relaxation");
   const [pace, setPace] = useState<"relaxed" | "balanced" | "packed">("balanced");
-  const [startDate, setStartDate] = useState("");
+  const [start] = useState(() => addDays(localDate(), 30));
 
   /* ---------------- board state ---------------- */
   const [selected, setSelected] = useState<string[]>([]);
@@ -139,16 +157,21 @@ export default function PlanPage() {
   const [itinerary, setItinerary] = useState<ItineraryDay[]>([]);
   const [tab, setTab] = useState<PanelTab>("places");
   const [mobileView, setMobileView] = useState<"chat" | "board">("chat");
+  const [groupKey, setGroupKey] = useState(() => uid("budget"));
   const [groupAgg, setGroupAgg] = useState<GroupBudgetAggregate | null>(null);
 
   /* ---------------- chat state ---------------- */
-  const [stage, setStage] = useState<Stage>("greet");
-  const [messages, setMessages] = useState<Message[]>([]);
+  const [stage, setStage] = useState<Stage>(initialDest ? "days" : "destination");
+  const [messages, setMessages] = useState<Message[]>(() => [{
+    id: "welcome", role: "agent",
+    text: initialDest ? `Great choice — ${initialDest}! How many days are you planning?` : "Hi! I’m Yatri. Where do you want to go next?",
+    chips: initialDest ? DAY_CHIPS : DESTINATIONS,
+  }]);
   const [typing, setTyping] = useState(false);
   const [input, setInput] = useState("");
   const scrollRef = useRef<HTMLDivElement>(null);
   const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
-  const started = useRef(false);
+  const request = useRef<AbortController | null>(null);
   const chatBusy = useRef(false);
 
   const later = useCallback((fn: () => void, ms = 750) => {
@@ -156,15 +179,10 @@ export default function PlanPage() {
     timers.current.push(t);
   }, []);
 
-  useEffect(() => {
-    if (!startDate) {
-      const d = new Date();
-      d.setDate(d.getDate() + 30);
-      setStartDate(d.toISOString().slice(0, 10));
-    }
-  }, [startDate]);
-
-  useEffect(() => () => timers.current.forEach(clearTimeout), []);
+  useEffect(() => () => {
+    timers.current.forEach(clearTimeout);
+    request.current?.abort();
+  }, []);
 
   useEffect(() => {
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" });
@@ -172,25 +190,21 @@ export default function PlanPage() {
 
   /* ---------------- derived ---------------- */
   const cityObj = useMemo(
-    () => CITIES.find((c) => dest.toLowerCase().includes(c.name.toLowerCase())),
+    () => CITIES.find((c) => dest.toLowerCase().split(",")[0].trim() === c.name.toLowerCase()),
     [dest]
   );
   const heroImages = useMemo(() => getDestinationHeroImages(dest), [dest]);
-  const cityName = cityObj?.name ?? "Jaipur";
-  const isSample = !cityObj && !!dest;
+  const cityName = cityObj?.name ?? dest.split(",")[0];
   const cityPlaces = useMemo(() => {
     if (cityObj) return placesByCity(cityObj.name);
-    return placesByCity("Jaipur");
+    return [];
   }, [cityObj]);
 
+  const isSample = !!dest && !cityPlaces.length;
   const destLabel = dest || cityName;
-  const start = startDate || new Date().toISOString().slice(0, 10);
-  const end = useMemo(() => {
-    const s = new Date(start + "T12:00:00");
-    s.setDate(s.getDate() + Math.max(1, days) - 1);
-    return s.toISOString().slice(0, 10);
-  }, [start, days]);
+  const end = addDays(start, days - 1);
 
+  const hasLocation = !!(coords || cityObj);
   const lat = coords?.lat ?? cityObj?.lat ?? 26.9124;
   const lng = coords?.lng ?? cityObj?.lng ?? 75.7873;
 
@@ -210,8 +224,8 @@ export default function PlanPage() {
   const categories = useMemo(() => ["All", ...Array.from(new Set(cityPlaces.map((p) => p.category)))], [cityPlaces]);
 
   /* ---------------- chat helpers ---------------- */
-  const push = (msg: Omit<Message, "id">) =>
-    setMessages((m) => [...m, { ...msg, id: uid("m") }]);
+  const push = (msg: Omit<Message, "id">, id = uid("m")) =>
+    setMessages((m) => [...m, { ...msg, id }]);
 
   const agentSay = useCallback(
     (text: string, opts?: { chips?: Chip[]; delay?: number }, after?: () => void) => {
@@ -235,7 +249,8 @@ export default function PlanPage() {
   const chooseDestination = useCallback(
     (value: string, label: string) => {
       if (value === "SURPRISE") {
-        const c = CITIES[Math.floor(Math.random() * CITIES.length)];
+        const available = CITIES.filter((city) => placesByCity(city.name).length);
+        const c = available[Math.floor(Math.random() * available.length)];
         setDest(`${c.name}, ${c.country}`);
         setCountry(c.country);
         setCoords({ lat: c.lat, lng: c.lng });
@@ -248,13 +263,15 @@ export default function PlanPage() {
         return;
       }
       const cityHit = CITIES.find(
-        (c) => value.toLowerCase().includes(c.name.toLowerCase()) || c.name.toLowerCase() === label.toLowerCase()
+        (c) => value.toLowerCase().split(",")[0].trim() === c.name.toLowerCase() || c.name.toLowerCase() === label.toLowerCase()
       );
       setDest(value);
       setCountry(cityHit?.country ?? country);
       if (cityHit) setCoords({ lat: cityHit.lat, lng: cityHit.lng });
       else {
-        fetch(`/api/geocode?q=${encodeURIComponent(value)}`)
+        const ctrl = new AbortController();
+        request.current = ctrl;
+        fetch(`/api/geocode?q=${encodeURIComponent(value)}`, { signal: ctrl.signal })
           .then((r) => r.json())
           .then((d: { results?: { lat: number; lng: number; country?: string }[] }) => {
             const first = d.results?.[0];
@@ -292,7 +309,7 @@ export default function PlanPage() {
             { label: "Checking opening hours & travel time…", done: false },
             { label: "Ranking by your taste profile…", done: false },
           ],
-        });
+        }, toolId);
         [500, 950, 1400, 1850].forEach((ms, idx) =>
           later(() => {
             setMessages((m) =>
@@ -310,17 +327,31 @@ export default function PlanPage() {
           setMobileView("board");
           push({
             role: "agent",
-            text: `Found ${cityPlaces.length} places in ${destLabel} that fit a ${THEMES.find((t) => t.id === theme)?.label.toLowerCase()} trip around ₹${formatINR(budget)}. Tap what you love — or let me pick.`,
-            chips: [{ label: "✨ Pick the best for me", value: "AUTO_PICK" }, ...FOLLOW_CHIPS.slice(0, 2)],
+            text: cityPlaces.length ? `Found ${cityPlaces.length} curated places in ${destLabel}. Pick your stops and check the estimated total against ₹${formatINR(budget)}.` : `I don’t have curated stops for ${destLabel} yet. Restart with Jaipur, Goa, Bali or Kyoto.`,
+            chips: cityPlaces.length ? [{ label: "✨ Pick the best for me", value: "AUTO_PICK" }, ...FOLLOW_CHIPS.slice(0, 2)] : FOLLOW_CHIPS,
           });
         }, 2300);
       }, 500);
     },
-    [cityPlaces.length, destLabel, later, theme, budget]
+    [cityPlaces.length, destLabel, later, budget]
   );
 
-  const autoPick = useCallback(() => {
-    const top = [...cityPlaces].sort((a, b) => b.rating - a.rating).slice(0, Math.min(7, cityPlaces.length));
+  const limit = Math.min(budget, groupAgg?.recommended ?? budget);
+  const withinBudget = (picks: Place[]) => {
+    const estimate = computeCost(picks, days, travellers, { city: cityName, pace });
+    if (estimate.total <= limit) return true;
+    const expensive = [...picks].sort((a, b) => b.price - a.price)[0];
+    const alternative = cityPlaces.filter((p) => !picks.includes(p)).sort((a, b) => a.price - b.price)[0];
+    const suggestion = expensive && alternative && alternative.price < expensive.price
+      ? `Try ${alternative.name} instead of ${expensive.name}.` : "Try fewer stops or a shorter trip.";
+    return window.confirm(`Estimated total is ₹${formatINR(estimate.total - limit)} above your group limit. ${suggestion} Continue anyway?`);
+  };
+
+  const autoPick = () => {
+    const top = cityPlaces.filter((p) => !skipped.includes(p.id))
+      .sort((a, b) => Number(pinned.includes(b.id)) - Number(pinned.includes(a.id)) || b.rating - a.rating)
+      .slice(0, Math.max(pinned.length, Math.min(7, days * 4)));
+    if (!top.length || !withinBudget(top)) return;
     setSelected(top.map((p) => p.id));
     push({ role: "user", text: "Pick the best for me" });
     const plan = makeItinerary(top, days, start);
@@ -330,208 +361,208 @@ export default function PlanPage() {
       `Done — I picked ${top.length} top-rated stops and arranged them into ${days} days. The map, weather and budget are on the right. Want a cheaper or slower version?`,
       { chips: FOLLOW_CHIPS }
     );
-  }, [agentSay, cityPlaces, days, start]);
+    setMobileView("board");
+  };
 
-  const handleChoice = useCallback(
-    (value: string, label?: string) => {
-      if (stage === "done" || value.startsWith("Make it") || value.startsWith("Weather-proof") || value.startsWith("Slow")) {
-        askAgent(value);
-        return;
-      }
-      switch (stage) {
-        case "destination":
-          chooseDestination(value, label ?? value);
-          break;
-        case "days": {
-          const n = parseInt(value.replace(/\D/g, ""), 10);
-          if (!n || n > 21) {
-            agentSay("I can plan 1–21 days. How many nights are you thinking?", { chips: DAY_CHIPS });
-            return;
-          }
-          setDays(n);
-          push({ role: "user", text: label ?? `${n} days` });
-          agentSay(
-            `${n} days it is. What's your total budget for the whole trip? Everything is in INR.`,
-            { chips: BUDGET_CHIPS },
-            () => setStage("budget")
-          );
-          break;
-        }
-        case "budget": {
-          const n = parseMoney(value);
-          if (!n || n < 3000) {
-            agentSay("Give me a rough total — even ₹15k works. What should I aim for?", { chips: BUDGET_CHIPS });
-            return;
-          }
-          setBudget(n);
-          push({ role: "user", text: label ?? `₹${formatINR(n)}` });
-          agentSay(
-            `₹${formatINR(n)} — got it. What's the mood of this trip?`,
-            { chips: THEMES.map((t) => ({ label: `${t.emoji} ${t.label}`, value: t.id })) },
-            () => setStage("theme")
-          );
-          break;
-        }
-        case "theme": {
-          const t = THEMES.find((x) => x.id === value || ` ${x.label.toLowerCase()}`.includes(value.toLowerCase()));
-          if (!t) {
-            agentSay("Pick a theme — or type your own vibe.", { chips: THEMES.slice(0, 5).map((x) => ({ label: `${x.emoji} ${x.label}`, value: x.id })) });
-            return;
-          }
-          setTheme(t.id);
-          push({ role: "user", text: `${t.emoji} ${t.label}` });
-          agentSay(
-            `${t.emoji} ${t.label} — perfect. Who's coming along?`,
-            { chips: TRAVEL_CHIPS },
-            () => setStage("travellers")
-          );
-          break;
-        }
-        case "travellers": {
-          const n = parseInt(value.replace(/\D/g, ""), 10) || 2;
-          startSearch(Math.min(8, Math.max(1, n)));
-          break;
-        }
-        default:
-          break;
-      }
-    },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [stage, chooseDestination, agentSay, startSearch]
-  );
-
-  const askAgent = useCallback(
-    async (text: string) => {
-      if (chatBusy.current) return;
-      chatBusy.current = true;
-      push({ role: "user", text });
-      setInput("");
-      setTyping(true);
-      const history = [
-        ...messages.filter((m) => m.text && !m.streaming).map((m) => ({ role: m.role, content: m.text })),
-        { role: "user", content: text },
-      ].slice(-12);
-
-      try {
-        const res = await fetch("/api/agent", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            messages: history,
-            context: {
-              destination: destLabel,
-              country,
-              days,
-              budget,
-              travellers,
-              theme,
-              pace,
-              currency: "INR",
-              selectedPlaces: selected,
-              origin: { name: "Ahmedabad", lat: 23.0225, lng: 72.5714 },
-              groupBudget: groupAgg
-                ? {
-                    min: groupAgg.min,
-                    max: groupAgg.max,
-                    avg: groupAgg.avg,
-                    recommended: groupAgg.recommended,
-                    responded: groupAgg.responded,
-                    total: groupAgg.total,
-                  }
-                : undefined,
-            },
-          }),
-        });
-        const ct = res.headers.get("content-type") ?? "";
-        if (!ct.includes("text/event-stream")) {
-          const data = (await res.json()) as { reply?: string; fallback?: boolean };
-          setTyping(false);
-          push({
-            role: "agent",
-            text: data.reply ?? "I couldn't reach the agent right now.",
-            chips: FOLLOW_CHIPS,
-          });
-          chatBusy.current = false;
+  const handleChoice = (value: string, label?: string) => {
+    if (typing || stage === "searching") return;
+    if (stage === "done") {
+      askAgent(value);
+      return;
+    }
+    switch (stage) {
+      case "destination":
+        chooseDestination(value, label ?? value);
+        break;
+      case "days": {
+        const n = Number(value.trim().match(/^(\d+)(?:\s*days?)?$/i)?.[1]);
+        if (!n || n > 21) {
+          agentSay("I can plan 1–21 days. How many days are you thinking?", { chips: DAY_CHIPS });
           return;
         }
-        const reader = res.body?.getReader();
-        if (!reader) throw new Error("no stream");
-        const decoder = new TextDecoder();
-        let buffer = "";
-        let acc = "";
-        const msgId = uid("m");
-        setTyping(false);
-        setMessages((m) => [...m, { id: msgId, role: "agent", text: "", streaming: true }]);
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          buffer += decoder.decode(value, { stream: true });
-          const parts = buffer.split("\n\n");
-          buffer = parts.pop() ?? "";
-          for (const part of parts) {
-            const line = part.split("\n").find((l) => l.startsWith("data:"));
-            if (!line) continue;
-            try {
-              const evt = JSON.parse(line.slice(5).trim()) as {
-                type: string;
-                text?: string;
-                name?: string;
-                status?: string;
-                message?: string;
-              };
-              if (evt.type === "token" && evt.text) {
-                acc += evt.text;
-                setMessages((m) => m.map((x) => (x.id === msgId ? { ...x, text: acc } : x)));
-              } else if (evt.type === "tool" && evt.name) {
-                setMessages((m) =>
-                  m.map((x) => {
-                    if (x.id !== msgId) return x;
-                    const label = toolLabel(evt.name!);
-                    const existing = x.tools ?? [];
-                    const idx = existing.findIndex((t) => t.label === label);
-                    const tools =
-                      idx >= 0
-                        ? existing.map((t, i) => (i === idx ? { ...t, done: evt.status === "done" } : t))
-                        : [...existing, { label, done: evt.status === "done" }];
-                    return { ...x, tools };
-                  })
-                );
-              } else if (evt.type === "error") {
-                acc += acc ? "" : "I hit a snag talking to the model. ";
-                setMessages((m) =>
-                  m.map((x) =>
-                    x.id === msgId
-                      ? { ...x, text: acc + (evt.message ? `\n\n_${evt.message}_` : "") }
-                      : x
-                  )
-                );
-              }
-            } catch {
-              // ignore malformed chunk
-            }
-          }
-        }
-        setMessages((m) =>
-          m.map((x) => (x.id === msgId ? { ...x, streaming: false, chips: FOLLOW_CHIPS } : x))
+        setDays(n);
+        push({ role: "user", text: label ?? `${n} days` });
+        agentSay(
+          `${n} days it is. What's your total budget for the whole trip? Everything is in INR.`,
+          { chips: BUDGET_CHIPS },
+          () => setStage("budget")
         );
-      } catch {
+        break;
+      }
+      case "budget": {
+        const n = parseMoney(value);
+        if (!n || !Number.isSafeInteger(n) || n < 3000) {
+          agentSay("Give me a rough total — even ₹15k works. What should I aim for?", { chips: BUDGET_CHIPS });
+          return;
+        }
+        setBudget(n);
+        push({ role: "user", text: label ?? `₹${formatINR(n)}` });
+        agentSay(
+          `₹${formatINR(n)} — got it. What's the mood of this trip?`,
+          { chips: THEMES.map((t) => ({ label: `${t.emoji} ${t.label}`, value: t.id })) },
+          () => setStage("theme")
+        );
+        break;
+      }
+      case "theme": {
+        const t = THEMES.find((x) => x.id === value || ` ${x.label.toLowerCase()}`.includes(value.toLowerCase()));
+        if (!t) {
+          agentSay("Pick a theme — or type your own vibe.", { chips: THEMES.slice(0, 5).map((x) => ({ label: `${x.emoji} ${x.label}`, value: x.id })) });
+          return;
+        }
+        setTheme(t.id);
+        push({ role: "user", text: `${t.emoji} ${t.label}` });
+        agentSay(
+          `${t.emoji} ${t.label} — perfect. Who's coming along?`,
+          { chips: TRAVEL_CHIPS },
+          () => setStage("travellers")
+        );
+        break;
+      }
+      case "travellers": {
+        const n = /^solo$/i.test(value) ? 1 : /^couple$/i.test(value) ? 2 : Number(value.match(/\b[1-8]\b/)?.[0]);
+        if (!n || /[-.]/.test(value)) {
+          agentSay("Choose 1–8 travellers.", { chips: TRAVEL_CHIPS });
+          return;
+        }
+        startSearch(n);
+        break;
+      }
+      default:
+        break;
+    }
+  };
+
+  const askAgent = async (text: string) => {
+    if (chatBusy.current) return;
+    const ctrl = new AbortController();
+    request.current = ctrl;
+    chatBusy.current = true;
+    push({ role: "user", text });
+    setInput("");
+    setTyping(true);
+    const history = [
+      ...messages.filter((m) => m.text && !m.streaming).map((m) => ({ role: m.role === "agent" ? "assistant" : "user", content: m.text })),
+      { role: "user", content: text },
+    ].slice(-12);
+
+    try {
+      const res = await fetch("/api/agent", {
+        signal: ctrl.signal,
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          messages: history,
+          context: {
+            destination: destLabel,
+            country,
+            days,
+            budget,
+            travellers,
+            theme,
+            pace,
+            currency: "INR",
+            selectedPlaces: selected,
+            origin: { name: "Ahmedabad", lat: 23.0225, lng: 72.5714 },
+            groupBudget: groupAgg
+              ? {
+                  min: groupAgg.min,
+                  max: groupAgg.max,
+                  avg: groupAgg.avg,
+                  recommended: groupAgg.recommended,
+                  responded: groupAgg.responded,
+                  total: groupAgg.total,
+                }
+              : undefined,
+          },
+        }),
+      });
+      const ct = res.headers.get("content-type") ?? "";
+      if (!ct.includes("text/event-stream")) {
+        const data = (await res.json()) as { reply?: string; fallback?: boolean };
         setTyping(false);
         push({
           role: "agent",
-          text: "I'm offline right now, but the guided planner and your board are fully functional. Add an Anthropic key in .env to enable live reasoning.",
+          text: data.reply ?? "I couldn't reach the agent right now.",
           chips: FOLLOW_CHIPS,
         });
-      } finally {
         chatBusy.current = false;
+        return;
       }
-    },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [messages, destLabel, country, days, budget, travellers, theme, pace, selected, groupAgg]
-  );
+      const reader = res.body?.getReader();
+      if (!reader) throw new Error("no stream");
+      const decoder = new TextDecoder();
+      let buffer = "";
+      const msgId = uid("m");
+      setTyping(false);
+      setMessages((m) => [...m, { id: msgId, role: "agent", text: "", streaming: true }]);
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const parts = buffer.split("\n\n");
+        buffer = parts.pop() ?? "";
+        for (const part of parts) {
+          const line = part.split("\n").find((l) => l.startsWith("data:"));
+          if (!line) continue;
+          try {
+            const evt = JSON.parse(line.slice(5).trim()) as {
+              type: string;
+              text?: string;
+              name?: string;
+              status?: string;
+              message?: string;
+            };
+            if (evt.type === "token" && evt.text) {
+              setMessages((m) => m.map((x) => (x.id === msgId ? { ...x, text: x.text + evt.text } : x)));
+            } else if (evt.type === "tool" && evt.name) {
+              setMessages((m) =>
+                m.map((x) => {
+                  if (x.id !== msgId) return x;
+                  const label = toolLabel(evt.name!);
+                  const existing = x.tools ?? [];
+                  const idx = existing.findIndex((t) => t.label === label);
+                  const tools =
+                    idx >= 0
+                      ? existing.map((t, i) => (i === idx ? { ...t, done: evt.status === "done" } : t))
+                      : [...existing, { label, done: evt.status === "done" }];
+                  return { ...x, tools };
+                })
+              );
+            } else if (evt.type === "error") {
+              setMessages((m) =>
+                m.map((x) =>
+                  x.id === msgId
+                    ? { ...x, text: (x.text || "Agent unavailable.") + (evt.message ? `\n\n_${evt.message}_` : "") }
+                    : x
+                )
+              );
+            }
+          } catch {
+            // ignore malformed chunk
+          }
+        }
+      }
+      setMessages((m) =>
+        m.map((x) => (x.id === msgId ? { ...x, streaming: false, chips: FOLLOW_CHIPS } : x))
+      );
+    } catch {
+      if (ctrl.signal.aborted) return;
+      setTyping(false);
+      setMessages((m) => m.filter((x) => !x.streaming));
+      push({
+        role: "agent",
+        text: "I'm offline right now, but the guided planner and your board are fully functional. Add an Anthropic key in .env to enable live reasoning.",
+        chips: FOLLOW_CHIPS,
+      });
+    } finally {
+      if (request.current === ctrl) chatBusy.current = false;
+    }
+  };
 
   const submit = () => {
     const text = input.trim();
-    if (!text || typing || stage === "searching") return;
+    if (!text || typing || chatBusy.current || stage === "searching") return;
     setInput("");
     if (stage === "done") {
       askAgent(text);
@@ -540,64 +571,25 @@ export default function PlanPage() {
     handleChoice(text, text);
   };
 
-  /* ---------------- init from URL ---------------- */
-  useEffect(() => {
-    if (started.current) return;
-    started.current = true;
-    const params = new URLSearchParams(window.location.search);
-    const d = params.get("dest");
-    const th = params.get("theme");
-    const latP = Number(params.get("lat"));
-    const lngP = Number(params.get("lng"));
-    const c = params.get("country");
-    if (th && THEMES.some((t) => t.id === th)) setTheme(th as ThemeId);
-    if (d) {
-      const hit = CITIES.find((x) => d.toLowerCase().includes(x.name.toLowerCase()));
-      const resolvedCountry = c ?? hit?.country ?? "India";
-      setDest(d);
-      setCountry(resolvedCountry);
-      if (hit) setCoords({ lat: hit.lat, lng: hit.lng });
-      else if (Number.isFinite(latP) && Number.isFinite(lngP) && latP !== 0) setCoords({ lat: latP, lng: lngP });
-      setStage("days");
-      setMessages([
-        {
-          id: uid("m"),
-          role: "agent",
-          text: `Great choice — ${d}! I already know the good stuff nearby. How many days are you planning?`,
-          chips: DAY_CHIPS,
-        },
-      ]);
-    } else {
-      setStage("destination");
-      setMessages([
-        {
-          id: uid("m"),
-          role: "agent",
-          text: "Hi! I'm Voyage, your travel agent. Where do you want to go next?",
-          chips: [
-            { label: "🇮🇳 Jaipur", value: "Jaipur, India" },
-            { label: "🌴 Bali", value: "Bali, Indonesia" },
-            { label: "🏖️ Goa", value: "Goa, India" },
-            { label: "🏯 Kyoto", value: "Kyoto, Japan" },
-            { label: "✨ Surprise me", value: "SURPRISE" },
-          ],
-        },
-      ]);
-    }
-  }, []);
-
   /* ---------------- board actions ---------------- */
   const toggle = (id: string) => {
+    setItinerary([]);
+    setSkipped((s) => s.filter((x) => x !== id));
+    setPinned((s) => s.filter((x) => x !== id));
     setSelected((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id]));
   };
   const togglePin = (id: string) => {
+    if (!selected.includes(id)) setItinerary([]);
+    setSkipped((s) => s.filter((x) => x !== id));
     setPinned((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id]));
     setSelected((s) => (s.includes(id) ? s : [...s, id]));
   };
   const skip = (id: string) => {
+    setItinerary([]);
+    setPinned((s) => s.filter((x) => x !== id));
     setSkipped((s) => [...s, id]);
     setSelected((s) => s.filter((x) => x !== id));
-    toast("Skipped", "I'll find an alternative in that category.", "info");
+    toast("Skipped", "Show skipped places to add this stop again.", "info");
   };
 
   const generate = () => {
@@ -606,6 +598,7 @@ export default function PlanPage() {
       setTab("places");
       return;
     }
+    if (!withinBudget(selectedPlaces)) return;
     const plan = makeItinerary(selectedPlaces, days, start);
     setItinerary(plan);
     setTab("itinerary");
@@ -619,11 +612,12 @@ export default function PlanPage() {
       toast("Add some stops first", "Select places, then build your itinerary.", "info");
       return;
     }
+    if (!withinBudget(selectedPlaces)) return;
     const id = uid("trip");
     const trip: Trip = {
       id,
       title: `${days}-day ${THEMES.find((t) => t.id === theme)?.label} in ${destLabel.split(",")[0]}`,
-      destination: destLabel.split(",")[0],
+      destination: cityName,
       country,
       lat,
       lng,
@@ -637,10 +631,20 @@ export default function PlanPage() {
       cover: cityObj?.image ?? selectedPlaces[0]?.image ?? IMG.jaipur,
       status: "planned",
       visibility: "private",
-      members: [{ id: uid("m"), name: preferences.name, role: "owner", color: "#0f9d8f" }],
+      members: Array.from({ length: travellers }, (_, i) => ({
+        id: uid("m"), name: i ? `Traveller ${i + 1}` : preferences.name,
+        role: i ? "viewer" : "owner", color: i ? "#6366f1" : "#0f9d8f",
+      })),
       itinerary: plan,
       createdAt: new Date().toISOString().slice(0, 10),
     };
+    if (groupAgg) {
+      try {
+        localStorage.setItem(`voyage-group-${id}`, JSON.stringify({ responses: groupAgg.responses }));
+      } catch {
+        toast("Group replies could not be saved", "Storage unavailable.", "error");
+      }
+    }
     addTrip(trip);
     toast("Trip saved 🎉", "Opening your itinerary board.");
     router.push(`/trips/${id}`);
@@ -648,20 +652,28 @@ export default function PlanPage() {
 
   const reset = () => {
     timers.current.forEach(clearTimeout);
-    setMessages([
-      {
-        id: uid("m"),
-        role: "agent",
-        text: "Let's start fresh. Where do you want to go next?",
-        chips: [
-          { label: "🇮🇳 Jaipur", value: "Jaipur, India" },
-          { label: "🌴 Bali", value: "Bali, Indonesia" },
-          { label: "🏖️ Goa", value: "Goa, India" },
-          { label: "🏯 Kyoto", value: "Kyoto, Japan" },
-          { label: "✨ Surprise me", value: "SURPRISE" },
-        ],
-      },
-    ]);
+    request.current?.abort();
+    chatBusy.current = false;
+    setMessages([{ id: uid("m"), role: "agent", text: "Where do you want to go next?", chips: DESTINATIONS }]);
+    setDays(3);
+    setBudget(50000);
+    setTravellers(2);
+    setPace("balanced");
+    setTheme("relaxation");
+    setDest("");
+    setCountry("India");
+    setCoords(null);
+    setSelected([]);
+    setPinned([]);
+    setSkipped([]);
+    setItinerary([]);
+    setFilter("All");
+    setShowSkipped(false);
+    setGroupKey(uid("budget"));
+    setGroupAgg(null);
+    setTab("places");
+    setMobileView("chat");
+    setInput("");
     setStage("destination");
     setTyping(false);
   };
@@ -739,7 +751,7 @@ export default function PlanPage() {
               <span className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 border-card bg-emerald-500" />
             </span>
             <div className="min-w-0 flex-1">
-              <div className="text-sm font-extrabold text-fg">Voyage Agent</div>
+              <div className="text-sm font-extrabold text-fg">Yatri Agent</div>
               <div className="text-[10px] font-medium text-muted">Grounded in places, weather & budget</div>
             </div>
             <button onClick={reset} className="rounded-lg p-1.5 text-muted transition hover:bg-card2 hover:text-fg" title="Restart chat" aria-label="Restart chat">
@@ -871,7 +883,7 @@ export default function PlanPage() {
           {isSample && (
             <div className="flex items-center gap-2 border-b border-line bg-amber-500/8 px-4 py-2 text-[11px] text-amber-700 dark:text-amber-400">
               <Info size={13} />
-              Curated sample places shown for {dest.split(",")[0]}. Connect Google Places for live results — the workflow is identical.
+              No curated stops for {cityName} yet. Try Jaipur, Goa, Bali or Kyoto.
             </div>
           )}
 
@@ -1039,7 +1051,6 @@ export default function PlanPage() {
                     <WeatherStrip lat={lat} lng={lng} city={cityName} start={start} end={end} compact />
                     <div className="grid gap-3 sm:grid-cols-2">
                       {itinerary.map((day) => {
-                        const dayPlaces = day.items.map((i) => PLACES.find((p) => p.id === i.placeId)).filter(Boolean) as Place[];
                         const dayCost = day.items.reduce((s, i) => s + i.cost, 0);
                         return (
                           <div key={day.day} className="rounded-2xl border border-line bg-card p-3">
@@ -1099,11 +1110,11 @@ export default function PlanPage() {
                     <MapPin size={12} /> Open in Google Maps
                   </a>
                 </div>
-                <WeatherStrip lat={lat} lng={lng} city={cityName} start={start} end={end} />
-                <TripMap places={mapPoints} height={420} />
+                {hasLocation && <WeatherStrip lat={lat} lng={lng} city={cityName} start={start} end={end} />}
+                {!!mapPoints.length && <TripMap places={mapPoints} height={420} />}
                 {selectedPlaces.length > 0 && (
                   <div className="flex flex-wrap gap-1.5">
-                    {selectedPlaces.map((p, i) => (
+                    {boardPlaces.map((p, i) => (
                       <span key={p.id} className="inline-flex items-center gap-1.5 rounded-full border border-line bg-card px-2.5 py-1 text-[10px] font-semibold text-muted">
                         <span className="grid h-4 w-4 place-items-center rounded-full bg-accent text-[8px] font-bold text-accent-fg">{i + 1}</span>
                         {p.name}
@@ -1118,14 +1129,19 @@ export default function PlanPage() {
             {tab === "budget" && (
               <div className="space-y-4">
                 <GroupBudget
-                  storageKey={`voyage-group-${cityName.toLowerCase()}`}
+                  members={Array.from({ length: travellers }, (_, i) => ({
+                    name: i ? `Traveller ${i + 1}` : preferences.name,
+                    role: i ? "viewer" : "owner",
+                  }))}
+                  key={`${cityName}-${travellers}`}
+                  storageKey={groupKey}
                   defaultBudget={budget}
                   onApply={setBudget}
                   onAggregate={setGroupAgg}
                   compact
                 />
                 <BudgetPanel
-                  places={selectedPlaces.length ? selectedPlaces : cityPlaces}
+                  places={selectedPlaces}
                   days={days}
                   travellers={travellers}
                   budget={budget}
@@ -1148,9 +1164,9 @@ export default function PlanPage() {
               <span className="text-line">|</span>
               <span className="font-bold text-fg">₹{formatINR(cost.total)}</span>
               <span className="text-muted">est. total</span>
-              {budget > 0 && (
-                <span className={cn("rounded-full px-2 py-0.5 text-[10px] font-bold", cost.total > budget ? "bg-danger/10 text-danger" : "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400")}>
-                  {cost.total > budget ? `₹${formatINR(cost.total - budget)} over` : `₹${formatINR(budget - cost.total)} left`}
+              {limit > 0 && (
+                <span className={cn("rounded-full px-2 py-0.5 text-[10px] font-bold", cost.total > limit ? "bg-danger/10 text-danger" : "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400")}>
+                  {cost.total > limit ? `₹${formatINR(cost.total - limit)} over` : `₹${formatINR(limit - cost.total)} left`}
                 </span>
               )}
             </div>

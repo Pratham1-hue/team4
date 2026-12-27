@@ -13,18 +13,14 @@ import {
   MessageSquare,
   Route,
   Download,
-  ShieldCheck,
-  CalendarDays,
-  Star,
   MapPin,
   Plane,
-  Smartphone,
   CheckCircle2,
 } from "lucide-react";
 import { DestinationInput, type GeoResult } from "@/components/destination-input";
 import { CITIES, THEMES } from "@/lib/data";
 import { cn, formatINR } from "@/lib/utils";
-import { Badge, Button, Card, Img, SectionHeading, Stars, AvatarStack } from "@/components/ui";
+import { Badge, Button, Card, Img, SectionHeading, Stars } from "@/components/ui";
 import { TiltedGridHero } from "@/components/ui/tilted-grid-hero";
 import { getDestinationHeroImages } from "@/lib/destination-hero";
 

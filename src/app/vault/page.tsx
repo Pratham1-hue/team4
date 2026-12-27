@@ -9,11 +9,7 @@ import {
   History,
   AlertTriangle,
   WifiOff,
-  Filter,
-  CheckCircle2,
   Trash2,
-  ArrowRight,
-  Sparkles,
 } from "lucide-react";
 import { useVault } from "@/lib/vault/store";
 import { useApp } from "@/lib/store";
@@ -24,10 +20,10 @@ import { VaultUploadModal } from "@/components/vault/vault-upload-modal";
 import { VaultViewerModal } from "@/components/vault/vault-viewer-modal";
 import { VaultShareModal } from "@/components/vault/vault-share-modal";
 import { VaultAuditModal } from "@/components/vault/vault-audit-modal";
-import { Button, IconButton, Badge, Modal, Input } from "@/components/ui";
+import { Button, Badge, Modal } from "@/components/ui";
 
 export default function VaultPage() {
-  const { isLocked, documents, hydrateVault, lockVault, deleteDocument } = useVault();
+  const { ready, storageError, isLocked, documents, hydrateVault, lockVault, deleteDocument } = useVault();
   const { trips, toast } = useApp();
 
   const [activeCategory, setActiveCategory] = useState<VaultCategory | "all">("all");
@@ -47,6 +43,11 @@ export default function VaultPage() {
     hydrateVault();
   }, [hydrateVault]);
 
+  const [today] = useState(() => {
+    const d = new Date();
+    return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate());
+  });
+
   // Expiry reminders calculation (90, 30, 7 days)
   const expiryReminders = useMemo(() => {
     const critical: VaultDocument[] = [];
@@ -56,7 +57,7 @@ export default function VaultPage() {
     documents.forEach((doc) => {
       if (!doc.expiryDate) return;
       const diffDays = Math.ceil(
-        (new Date(doc.expiryDate).getTime() - Date.now()) / (1000 * 60 * 60 * 24)
+        (new Date(doc.expiryDate).getTime() - today) / (1000 * 60 * 60 * 24)
       );
       if (diffDays <= 7) {
         critical.push(doc);
@@ -68,7 +69,7 @@ export default function VaultPage() {
     });
 
     return { critical, urgent, upcoming, total: critical.length + urgent.length + upcoming.length };
-  }, [documents]);
+  }, [documents, today]);
 
   // Filtered documents
   const filteredDocuments = useMemo(() => {
@@ -94,12 +95,14 @@ export default function VaultPage() {
       await deleteDocument(deletingDoc.id);
       toast("Document permanently deleted", `${deletingDoc.name} was removed from vault`, "info");
       setDeletingDoc(null);
+    } catch {
+      toast("Delete failed", "Reopen the vault and try again.", "error");
     } finally {
       setIsDeleting(false);
     }
   };
 
-  // If vault is locked, display the PIN & biometric lock screen
+  if (!ready) return <p role="status" className="p-8 text-center">{storageError ? "Vault unavailable. Use HTTPS and allow browser storage." : "Opening vault…"}</p>;
   if (isLocked) {
     return (
       <div className="mx-auto max-w-xl px-4 py-12 sm:py-20">
@@ -271,7 +274,7 @@ export default function VaultPage() {
         ) : (
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {filteredDocuments.map((doc) => (
-              <VaultDocumentCard
+              <VaultDocumentCard today={today}
                 key={doc.id}
                 doc={doc}
                 onView={(d) => setViewingDoc(d)}
@@ -284,19 +287,19 @@ export default function VaultPage() {
       </div>
 
       {/* Modals */}
-      <VaultUploadModal
+      {uploadOpen && <VaultUploadModal
         open={uploadOpen}
         onClose={() => setUploadOpen(false)}
         defaultTripId={selectedTrip !== "all" ? selectedTrip : undefined}
-      />
+      />}
 
-      <VaultViewerModal
+      <VaultViewerModal key={viewingDoc?.id}
         doc={viewingDoc}
         onClose={() => setViewingDoc(null)}
         onShare={(d) => setSharingDoc(d)}
       />
 
-      <VaultShareModal doc={sharingDoc} onClose={() => setSharingDoc(null)} />
+      <VaultShareModal key={sharingDoc?.id} doc={sharingDoc} onClose={() => setSharingDoc(null)} />
 
       <VaultAuditModal open={auditOpen} onClose={() => setAuditOpen(false)} />
 
@@ -315,7 +318,7 @@ export default function VaultPage() {
           <div className="rounded-xl border border-danger/20 bg-danger/10 p-3 text-xs text-danger">
             <p className="font-semibold">Irreversible Action</p>
             <p className="mt-0.5 text-[11px]">
-              This will immediately purge the encrypted file and remove all offline device caches.
+              This removes the local file. Links already shared remain valid until they expire.
             </p>
           </div>
           <div className="flex justify-end gap-2 pt-3 border-t border-line">
@@ -337,4 +340,3 @@ export default function VaultPage() {
     </div>
   );
 }
-

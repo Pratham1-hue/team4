@@ -50,7 +50,7 @@
   --color-accent-fg: var(--accent-fg);
   --color-danger: var(--danger);
   --color-gold: var(--gold);
-  --font-sans: var(--font-jakarta), ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-sans: "Plus Jakarta Sans Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   --radius-card: 1.5rem;
   --radius-xl2: 1.25rem;
   --shadow-card: 0 1px 2px hsl(var(--shadow-clr) / 0.06), 0 16px 40px -24px hsl(var(--shadow-clr) / 0.22);
@@ -69,7 +69,7 @@
   body {
     background-color: var(--bg);
     color: var(--fg);
-    font-family: var(--font-jakarta), ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+    font-family: "Plus Jakarta Sans Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;

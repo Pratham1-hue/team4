@@ -1,18 +1,13 @@
 "use client";
 
+import { localDate } from "@/lib/utils";
 import { useEffect, useState } from "react";
 import {
   Plane,
   Train,
   Search,
-  Calendar,
   Sparkles,
-  Shield,
-  AlertTriangle,
   RefreshCw,
-  ArrowRight,
-  Luggage,
-  CheckCircle2,
 } from "lucide-react";
 import { FlightTrackerCard } from "@/components/flights/flight-tracker-card";
 import { TrainTrackerCard } from "@/components/flights/train-tracker-card";
@@ -22,104 +17,64 @@ import { useVault } from "@/lib/vault/store";
 import { useApp } from "@/lib/store";
 
 export default function FlightsTrackingPage() {
-  const { documents, hydrateVault } = useVault();
+  const { documents, isLocked } = useVault();
   const { toast } = useApp();
 
   const [activeTab, setActiveTab] = useState<"flight" | "train">("flight");
   const [flightQuery, setFlightQuery] = useState("6E 204");
   const [trainQuery, setTrainQuery] = useState("12015");
-  const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
+  const [date, setDate] = useState(() => localDate());
 
-  const [flightData, setFlightData] = useState<FlightInfo | null>(null);
-  const [trainData, setTrainData] = useState<TrainInfo | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [flight, setFlight] = useState({ number: "6E 204", date });
+  const [train, setTrain] = useState({ number: "12015", date });
+  const search = activeTab === "flight" ? flight : train;
+  const [result, setResult] = useState<{
+    search: typeof search;
+    flight?: FlightInfo;
+    train?: TrainInfo;
+    error?: string;
+  }>();
+  const loading = result?.search !== search;
+  const flightData = !loading && result?.flight;
+  const trainData = !loading && result?.train;
 
   useEffect(() => {
-    hydrateVault();
-    handleSearchFlight("6E 204");
-    handleSearchTrain("12015");
-  }, [hydrateVault]);
-
-  const handleSearchFlight = async (flightNum?: string) => {
-    const q = flightNum || flightQuery;
-    if (!q) return;
-    setLoading(true);
-    try {
-      const res = await fetch(`/api/flights/track?flight=${encodeURIComponent(q)}&date=${date}`);
-      if (res.ok) {
+    const controller = new AbortController();
+    const route = activeTab === "flight" ? "flights" : "railways";
+    const params = new URLSearchParams({ [activeTab]: search.number, date: search.date });
+    fetch(`/api/${route}/track?${params}`, { signal: controller.signal })
+      .then(async (res) => {
         const data = await res.json();
-        setFlightData(data);
-      }
-    } catch {
-      toast("Error", "Could not fetch flight data", "error");
-    } finally {
-      setLoading(false);
-    }
-  };
+        if (controller.signal.aborted) return;
+        if (res.ok) setResult({ search, [activeTab]: data });
+        else setResult({ search, error: data.error ?? "Tracking unavailable" });
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setResult({ search, error: "Unable to load this route. Try again." });
+      });
+    return () => controller.abort();
+  }, [activeTab, search]);
 
-  const handleSearchTrain = async (trainNum?: string) => {
-    const q = trainNum || trainQuery;
-    if (!q) return;
-    setLoading(true);
-    try {
-      const res = await fetch(`/api/railways/track?train=${encodeURIComponent(q)}&date=${date}`);
-      if (res.ok) {
-        const data = await res.json();
-        setTrainData(data);
-      }
-    } catch {
-      toast("Error", "Could not fetch railway data", "error");
-    } finally {
-      setLoading(false);
-    }
-  };
+  const handleSearchFlight = (number = flightQuery) => setFlight({ number: number.trim(), date });
+  const handleSearchTrain = (number = trainQuery) => setTrain({ number: number.trim(), date });
 
-  // Auto-detect tickets from Travel Vault!
   const handleAutoDetectFromVault = () => {
-    const ticketDocs = documents.filter((d) => d.category === "tickets");
-    if (ticketDocs.length === 0) {
-      toast("No tickets found in Vault", "Upload a flight or train ticket in Travel Vault first", "info");
+    if (isLocked) return toast("Vault locked", "Unlock the Travel Vault first.", "info");
+    const pattern = activeTab === "flight" ? /\b([A-Z]\d|\d[A-Z]|[A-Z]{2})[ -]?(\d{1,4})\b/i : /\b(\d{5})\b/;
+    for (const ticket of documents.filter((d) => d.category === "tickets")) {
+      const match = `${ticket.documentNumber ?? ""} ${ticket.name}`.match(pattern);
+      if (!match) continue;
+      if (activeTab === "flight") {
+        const number = `${match[1].toUpperCase()} ${match[2]}`;
+        setFlightQuery(number);
+        handleSearchFlight(number);
+      } else {
+        setTrainQuery(match[1]);
+        handleSearchTrain(match[1]);
+      }
       return;
     }
-
-    // Look for flight tickets
-    const flightTicket = ticketDocs.find(
-      (d) =>
-        d.name.toLowerCase().includes("indigo") ||
-        d.name.toLowerCase().includes("flight") ||
-        d.name.toLowerCase().includes("air") ||
-        d.documentNumber?.startsWith("6E") ||
-        d.documentNumber?.startsWith("PNR")
-    );
-
-    if (flightTicket) {
-      setActiveTab("flight");
-      setFlightQuery("6E 204");
-      handleSearchFlight("6E 204");
-      toast(
-        "Flight ticket auto-detected!",
-        `Found ${flightTicket.name} in Travel Vault · Linked gate & weather alerts`,
-        "success"
-      );
-    }
-
-    // Look for train tickets
-    const trainTicket = ticketDocs.find(
-      (d) =>
-        d.name.toLowerCase().includes("irctc") ||
-        d.name.toLowerCase().includes("vande bharat") ||
-        d.name.toLowerCase().includes("train")
-    );
-
-    if (trainTicket && activeTab === "train") {
-      setTrainQuery("12015");
-      handleSearchTrain("12015");
-      toast(
-        "Train ticket auto-detected!",
-        `Found ${trainTicket.name} in Travel Vault · Platform 2 confirmed`,
-        "success"
-      );
-    }
+    toast("No matching ticket", `Include the ${activeTab} number in the ticket name or ID.`, "info");
   };
 
   return (
@@ -134,14 +89,14 @@ export default function FlightsTrackingPage() {
             <div>
               <div className="flex items-center gap-2">
                 <h1 className="text-2xl font-extrabold tracking-tight text-fg">
-                  Live Transit Tracker
+                  Transit Tracker
                 </h1>
                 <Badge variant="green" className="text-[10px]">
-                  Live ATC & Weather Synced
+                  Simulated routes
                 </Badge>
               </div>
               <p className="text-xs text-muted mt-0.5">
-                Real-time flight gate alerts, terminal ETAs, crosswind delays, and Indian Railways tracking.
+                Schedules, gates and platforms are examples. Confirm your journey with the carrier.
               </p>
             </div>
           </div>
@@ -165,7 +120,7 @@ export default function FlightsTrackingPage() {
       <div className="mt-6 flex items-center justify-between gap-3">
         <div className="flex rounded-2xl border border-line bg-card p-1">
           <button
-            onClick={() => setActiveTab("flight")}
+            onClick={() => { setActiveTab("flight"); handleSearchFlight(); }}
             className={`flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold transition-all ${
               activeTab === "flight"
                 ? "bg-accent text-accent-fg shadow-sm"
@@ -176,7 +131,7 @@ export default function FlightsTrackingPage() {
             <span>Flight Tracking</span>
           </button>
           <button
-            onClick={() => setActiveTab("train")}
+            onClick={() => { setActiveTab("train"); handleSearchTrain(); }}
             className={`flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold transition-all ${
               activeTab === "train"
                 ? "bg-accent text-accent-fg shadow-sm"
@@ -189,7 +144,7 @@ export default function FlightsTrackingPage() {
         </div>
 
         <span className="text-xs text-muted hidden sm:inline">
-          Duffel API & RapidAPI Integrated
+          Sample journeys only
         </span>
       </div>
 
@@ -210,7 +165,7 @@ export default function FlightsTrackingPage() {
               <div className="relative">
                 <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted" />
                 <Input
-                  value={flightQuery}
+                  required value={flightQuery}
                   onChange={(e) => setFlightQuery(e.target.value)}
                   placeholder="e.g. 6E 204 or AI 102"
                   className="pl-8"
@@ -222,7 +177,7 @@ export default function FlightsTrackingPage() {
               <label className="text-[10px] font-bold uppercase tracking-wider text-muted mb-1 block">
                 Flight Date
               </label>
-              <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+              <Input required type="date" value={date} onChange={(e) => setDate(e.target.value)} />
             </div>
 
             <div className="sm:col-span-3 flex items-end">
@@ -242,12 +197,12 @@ export default function FlightsTrackingPage() {
           >
             <div className="sm:col-span-5">
               <label className="text-[10px] font-bold uppercase tracking-wider text-muted mb-1 block">
-                Train Number or PNR (e.g. 12015, 12951)
+                Train number (e.g. 12015)
               </label>
               <div className="relative">
                 <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted" />
                 <Input
-                  value={trainQuery}
+                  required value={trainQuery}
                   onChange={(e) => setTrainQuery(e.target.value)}
                   placeholder="e.g. 12015 Shatabdi Express"
                   className="pl-8"
@@ -259,7 +214,7 @@ export default function FlightsTrackingPage() {
               <label className="text-[10px] font-bold uppercase tracking-wider text-muted mb-1 block">
                 Journey Date
               </label>
-              <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+              <Input required type="date" value={date} onChange={(e) => setDate(e.target.value)} />
             </div>
 
             <div className="sm:col-span-3 flex items-end">
@@ -274,7 +229,7 @@ export default function FlightsTrackingPage() {
 
       {/* Quick Picks for Demo */}
       <div className="mt-3 flex flex-wrap items-center gap-1.5 text-xs text-muted">
-        <span className="font-semibold text-fg">Popular Routes:</span>
+        <span className="font-semibold text-fg">Sample routes</span>
         {activeTab === "flight" ? (
           <>
             {["6E 204 (DEL → JAI)", "AI 102 (DEL → BOM)", "BA 142 (DEL → LHR)", "EK 501 (BOM → DXB)"].map(
@@ -296,7 +251,7 @@ export default function FlightsTrackingPage() {
           </>
         ) : (
           <>
-            {["12015 (Ajmer Shatabdi)", "12951 (Mumbai Rajdhani)", "22436 (Vande Bharat)"].map((t) => (
+            {["12015 (Ajmer Shatabdi)"].map((t) => (
               <button
                 key={t}
                 type="button"
@@ -316,7 +271,7 @@ export default function FlightsTrackingPage() {
 
       {/* Results Section */}
       <div className="mt-6">
-        {activeTab === "flight" ? (
+        {loading ? <p role="status">Loading route…</p> : result?.error ? <p role="alert">{result.error}</p> : activeTab === "flight" ? (
           flightData ? (
             <FlightTrackerCard flight={flightData} onRefresh={() => handleSearchFlight()} />
           ) : (
@@ -331,4 +286,3 @@ export default function FlightsTrackingPage() {
     </div>
   );
 }
-

@@ -1,9 +1,10 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { Copy, Mail, MessageCircle, Link2, Download, Printer, Check, Users, Shield, Eye, Pencil } from "lucide-react";
 import type { Trip } from "@/lib/types";
-import { downloadICS, formatDate, uid } from "@/lib/utils";
+import { tripLink } from "@/lib/trip-share";
+import { downloadICS, formatDate } from "@/lib/utils";
 import { useApp } from "@/lib/store";
 import { Avatar, Badge, Button, Modal } from "@/components/ui";
 
@@ -16,12 +17,7 @@ const roleIcon = {
 export function ShareModal({ trip, open, onClose }: { trip: Trip; open: boolean; onClose: () => void }) {
   const toast = useApp((s) => s.toast);
   const [copied, setCopied] = useState(false);
-  const [role, setRole] = useState<"viewer" | "editor">("viewer");
-  const token = useMemo(() => uid("inv"), []);
-
-  const origin = typeof window !== "undefined" ? window.location.origin : "https://voyage.ai";
-  const publicUrl = `${origin}/share/${trip.id}`;
-  const inviteUrl = `${publicUrl}?invite=${token}&role=${role}`;
+  const publicUrl = (typeof window === "undefined" ? "" : window.location.origin) + tripLink(trip);
 
   const copy = async (text: string, label = "Link copied") => {
     try {
@@ -35,10 +31,10 @@ export function ShareModal({ trip, open, onClose }: { trip: Trip; open: boolean;
   };
 
   const whatsapp = `https://wa.me/?text=${encodeURIComponent(
-    `Join my trip “${trip.title}” on Yatri ✈️\n${inviteUrl}`
+    `Join my trip “${trip.title}” on Yatri ✈️\n${publicUrl}`
   )}`;
   const mailto = `mailto:?subject=${encodeURIComponent(`Join my trip: ${trip.title}`)}&body=${encodeURIComponent(
-    `Hey! I planned “${trip.title}” (${formatDate(trip.startDate)} – ${formatDate(trip.endDate)}) on Yatri.\n\nJoin as ${role}: ${inviteUrl}\n\nSee you there!`
+    `Hey! I planned “${trip.title}” (${formatDate(trip.startDate)} – ${formatDate(trip.endDate)}) on Yatri.\n\nView the itinerary: ${publicUrl}\n\nSee you there!`
   )}`;
 
   return (
@@ -58,24 +54,20 @@ export function ShareModal({ trip, open, onClose }: { trip: Trip; open: boolean;
         </div>
 
         <div>
-          <div className="mb-1.5 text-xs font-bold uppercase tracking-wide text-muted">Invite link</div>
+          <div className="mb-1.5 text-xs font-bold uppercase tracking-wide text-muted">Read-only trip link</div>
           <div className="flex gap-2">
             <div className="flex min-w-0 flex-1 items-center gap-2 rounded-xl border border-line bg-card2 px-3 py-2.5 text-xs text-muted">
               <Link2 size={14} className="shrink-0 text-accent" />
-              <span className="truncate">{inviteUrl}</span>
+              <input aria-label="Trip link" className="w-full min-w-0" readOnly value={publicUrl} />
             </div>
-            <Button size="sm" onClick={() => copy(inviteUrl, "Invite link copied")} className="shrink-0">
+            <Button size="sm" onClick={() => copy(publicUrl, "Invite link copied")} className="shrink-0">
               {copied ? <Check size={14} /> : <Copy size={14} />} Copy
             </Button>
           </div>
-          <div className="mt-2 flex items-center gap-2 text-xs text-muted">
-            <span className="font-semibold">Permission:</span>
-            <div className="inline-flex rounded-lg border border-line bg-card2 p-0.5">
-              <button onClick={() => setRole("viewer")} className={`rounded-md px-2 py-1 text-[11px] font-bold ${role === "viewer" ? "bg-card text-fg shadow-sm" : "text-muted"}`}>Viewer</button>
-              <button onClick={() => setRole("editor")} className={`rounded-md px-2 py-1 text-[11px] font-bold ${role === "editor" ? "bg-card text-fg shadow-sm" : "text-muted"}`}>Editor</button>
-            </div>
-            <span className="text-[10px]">Expires in 7 days</span>
-          </div>
+          <p className="mt-2 text-xs text-muted">
+            Anyone with this link can see the title, dates, budget, group size and stops. Names and notes are omitted.
+            Share a new link after edits.
+          </p>
         </div>
 
         <div className="grid grid-cols-2 gap-2">
@@ -97,12 +89,6 @@ export function ShareModal({ trip, open, onClose }: { trip: Trip; open: boolean;
           <p className="mt-2 text-[10px] text-muted">The public page is read-only. Anyone with the link can view and remix a copy.</p>
         </div>
 
-        <div className="flex items-center justify-between rounded-xl bg-accent-soft px-3 py-2.5">
-          <span className="text-xs font-semibold text-accent">Anyone with the link can join as {role}</span>
-          <button onClick={() => copy(inviteUrl, "Invite sent (demo)")} className="text-xs font-bold text-accent underline underline-offset-2">
-            Send invite
-          </button>
-        </div>
       </div>
     </Modal>
   );

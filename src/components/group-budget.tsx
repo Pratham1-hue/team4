@@ -14,7 +14,7 @@ import {
   Send,
   Info,
 } from "lucide-react";
-import { cn, formatINR, uid } from "@/lib/utils";
+import { cn, formatINR } from "@/lib/utils";
 import { useApp } from "@/lib/store";
 import { Avatar, Badge, Button, Modal, Range } from "@/components/ui";
 
@@ -54,15 +54,26 @@ function aggregate(responses: GroupBudgetResponse[]): GroupBudgetAggregate {
   return { responses, responded: amounts.length, total: responses.length, min, max, avg, recommended };
 }
 
+export function savedGroupLimit(tripId: string) {
+  try {
+    const saved = JSON.parse(localStorage.getItem(`voyage-group-${tripId}`) ?? "null");
+    return Array.isArray(saved?.responses) ? aggregate(saved.responses).recommended : null;
+  } catch {
+    return null;
+  }
+}
+
 export function GroupBudget({
   storageKey,
   defaultBudget,
+  members = DEFAULT_MEMBERS,
   onApply,
   onAggregate,
   compact = false,
 }: {
   storageKey: string;
   defaultBudget: number;
+  members?: typeof DEFAULT_MEMBERS;
   onApply?: (amount: number) => void;
   onAggregate?: (agg: GroupBudgetAggregate) => void;
   compact?: boolean;
@@ -70,45 +81,36 @@ export function GroupBudget({
   const { toast, preferences } = useApp();
   const [open, setOpen] = useState(false);
   const [copied, setCopied] = useState(false);
-  const [responses, setResponses] = useState<GroupBudgetResponse[]>(() =>
-    DEFAULT_MEMBERS.map((m, i) => ({
+  const [responses, setResponses] = useState<GroupBudgetResponse[]>(() => {
+    let previous: GroupBudgetResponse[] = [];
+    try {
+      const saved = JSON.parse(localStorage.getItem(storageKey) ?? "null");
+      if (Array.isArray(saved?.responses)) previous = saved.responses;
+    } catch {
+      // Use local defaults when storage is unavailable.
+    }
+    return members.map((m, i) => ({
       id: `m${i}`,
       name: i === 0 ? preferences.name : m.name,
       role: m.role,
-      amount: i === 0 ? defaultBudget : null,
-      status: i === 0 ? "responded" : "pending",
-    }))
-  );
-  const [myBudget, setMyBudget] = useState(defaultBudget);
+      amount: previous[i]?.amount ?? (i === 0 ? defaultBudget : null),
+      status: previous[i]?.status ?? (i === 0 ? "responded" : "pending"),
+    }));
+  });
+  const myBudget = responses[0]?.amount ?? defaultBudget;
 
   const agg = useMemo(() => aggregate(responses), [responses]);
 
   useEffect(() => {
     onAggregate?.(agg);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [agg]);
-
-  useEffect(() => {
-    try {
-      const raw = localStorage.getItem(storageKey);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed?.responses) && parsed.responses.length) {
-          setResponses(parsed.responses);
-        }
-      }
-    } catch {
-      // ignore
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [storageKey]);
+  }, [agg, onAggregate]);
 
   const persist = (next: GroupBudgetResponse[]) => {
     setResponses(next);
     try {
       localStorage.setItem(storageKey, JSON.stringify({ responses: next }));
     } catch {
-      // ignore
+      toast("Group replies are temporary", "Storage unavailable.", "error");
     }
   };
 
@@ -123,7 +125,7 @@ export function GroupBudget({
   const simulate = () => {
     const next = responses.map((r) => {
       if (r.status === "responded") return r;
-      const jitter = 0.7 + Math.random() * 0.5;
+      const jitter = 0.7 + responses.indexOf(r) * 0.1;
       return { ...r, amount: Math.round((defaultBudget * jitter) / 5000) * 5000, status: "responded" as const };
     });
     persist(next);
@@ -138,23 +140,18 @@ export function GroupBudget({
     }
   };
 
-  const origin = typeof window !== "undefined" ? window.location.origin : "https://voyage.ai";
-  const link = `${origin}/plan?group=${encodeURIComponent(storageKey)}`;
-  const whatsapp = `https://wa.me/?text=${encodeURIComponent(
-    `Quick one for our trip 👋 What's a comfortable total budget per person for you? Add it here: ${link}`
-  )}`;
-  const mailto = `mailto:?subject=${encodeURIComponent("What's your comfortable trip budget?")}&body=${encodeURIComponent(
-    `Hey! Help us plan a trip that works for everyone.\n\nAdd your comfortable budget here: ${link}\n\nIt takes 10 seconds — then the AI plans around our group range.`
-  )}`;
+  const prompt = "What total budget in INR would you be comfortable with for our whole group? Please reply with the amount.";
+  const whatsapp = `https://wa.me/?text=${encodeURIComponent(prompt)}`;
+  const mailto = `mailto:?subject=Trip%20budget&body=${encodeURIComponent(prompt)}`;
 
   const copy = async () => {
     try {
-      await navigator.clipboard.writeText(link);
+      await navigator.clipboard.writeText(prompt);
       setCopied(true);
-      toast("Budget link copied", "Send it to your crew on WhatsApp or email.");
+      toast("Budget question copied", "Send it to your crew on WhatsApp or email.");
       setTimeout(() => setCopied(false), 2000);
     } catch {
-      toast("Couldn't copy", "Copy the link manually.", "error");
+      toast("Couldn't copy", "Select the question and copy it manually.", "error");
     }
   };
 
@@ -229,7 +226,7 @@ export function GroupBudget({
           <div className="flex gap-2">
             <div className="flex min-w-0 flex-1 items-center gap-2 rounded-xl border border-line bg-card2 px-3 py-2.5 text-xs text-muted">
               <Link2 size={14} className="shrink-0 text-accent" />
-              <span className="truncate">{link}</span>
+              <span>{prompt}</span>
             </div>
             <Button size="sm" onClick={copy} className="shrink-0">
               {copied ? <Check size={14} /> : <Copy size={14} />} Copy
@@ -260,24 +257,13 @@ export function GroupBudget({
                     <div className="text-xs font-bold text-fg">{r.name}</div>
                     <div className="text-[10px] text-muted">{r.role}</div>
                   </div>
-                  {r.status === "responded" ? (
-                    <div className="text-sm font-extrabold text-fg">₹{formatINR(r.amount ?? 0)}</div>
-                  ) : (
-                    <div className="flex items-center gap-1">
-                      <span className="text-[10px] font-semibold text-muted">Set</span>
-                      <input
-                        type="number"
-                        min={0}
-                        step={5000}
-                        placeholder="₹"
-                        onChange={(e) => {
-                          const n = Number(e.target.value);
-                          if (n > 0) updateAmount(r.id, n);
-                        }}
-                        className="w-20 rounded-lg border border-line bg-card px-2 py-1 text-xs font-bold text-fg outline-none focus:border-accent"
-                      />
-                    </div>
-                  )}
+                  <input type="number" min={0} step={1} placeholder="₹" aria-label={`Budget for ${r.name}`}
+                    value={r.amount || ""}
+                    onChange={(e) => {
+                      const n = Number(e.target.value);
+                      if (Number.isSafeInteger(n) && n >= 0) updateAmount(r.id, n);
+                    }}
+                    className="w-28 rounded-lg border border-line bg-card px-2 py-1 text-xs font-bold text-fg" />
                 </div>
               ))}
             </div>
@@ -294,7 +280,6 @@ export function GroupBudget({
               max={500000}
               step={2500}
               onChange={(v) => {
-                setMyBudget(v);
                 if (responses[0]) updateAmount(responses[0].id, v);
               }}
             />
@@ -321,7 +306,7 @@ export function GroupBudget({
 
           <div className="flex items-start gap-1.5 text-[10px] text-muted">
             <Info size={11} className="mt-0.5 shrink-0" />
-            Preview replies are a demo. In production each traveller opens the link and submits their own budget.
+            Enter replies here. Responses stay in this browser. Preview replies use sample amounts.
           </div>
         </div>
       </Modal>

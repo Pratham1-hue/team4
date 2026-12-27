@@ -113,6 +113,8 @@ export interface Trip {
   status: "draft" | "planned" | "live" | "completed";
   visibility: "private" | "public";
   members: Member[];
+  comments?: { id: string; name: string; text: string; time: string }[];
+  votes?: Record<string, { up: number; down: number; mine?: "up" | "down" }>;
   itinerary: ItineraryDay[];
   createdAt: string;
 }

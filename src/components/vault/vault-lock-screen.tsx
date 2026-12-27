@@ -2,49 +2,48 @@
 
 import { useState } from "react";
 import { motion } from "framer-motion";
-import { Shield, Fingerprint, Delete, KeyRound, Lock, Info, CheckCircle2 } from "lucide-react";
+import { Shield, Delete, Lock, Info } from "lucide-react";
 import { useVault } from "@/lib/vault/store";
-import { Button } from "@/components/ui";
 
 export function VaultLockScreen() {
-  const { unlockWithPin, hasPin, setupPin, biometricsSupported } = useVault();
+  const { unlockWithPin, hasPin, setupPin } = useVault();
   const [pin, setPin] = useState("");
   const [error, setError] = useState(false);
-  const [isSettingUp, setIsSettingUp] = useState(!hasPin);
+  const isSettingUp = !hasPin;
+  const [busy, setBusy] = useState(false);
   const [confirmPin, setConfirmPin] = useState("");
   const [step, setStep] = useState<"enter" | "confirm">("enter");
   const [message, setMessage] = useState("");
 
   const handleDigit = async (d: string) => {
-    if (pin.length >= 4) return;
+    if (busy || pin.length >= 4) return;
     const nextPin = pin + d;
+    setMessage("");
     setPin(nextPin);
     setError(false);
 
     if (nextPin.length === 4) {
-      if (isSettingUp) {
-        if (step === "enter") {
-          setConfirmPin(nextPin);
-          setPin("");
-          setStep("confirm");
-        } else {
-          if (nextPin === confirmPin) {
-            await setupPin(nextPin, false);
-            setMessage("PIN configured successfully!");
-          } else {
-            setError(true);
-            setMessage("PINs did not match. Try again.");
-            setPin("");
-            setConfirmPin("");
-            setStep("enter");
-          }
-        }
-      } else {
-        const success = await unlockWithPin(nextPin);
-        if (!success) {
-          setError(true);
-          setPin("");
-        }
+      setPin("");
+      if (isSettingUp && step === "enter") {
+        setConfirmPin(nextPin);
+        setStep("confirm");
+        return;
+      }
+      if (isSettingUp && nextPin !== confirmPin) {
+        setError(true);
+        setMessage("PINs did not match. Try again.");
+        setConfirmPin("");
+        setStep("enter");
+        return;
+      }
+      setBusy(true);
+      try {
+        if (!await (isSettingUp ? setupPin(nextPin) : unlockWithPin(nextPin))) setError(true);
+      } catch {
+        setError(true);
+        setMessage("Unable to open device storage. Please reload and try again.");
+      } finally {
+        setBusy(false);
       }
     }
   };
@@ -129,14 +128,7 @@ export function VaultLockScreen() {
             </button>
           ))}
 
-          {/* Biometrics / Extra Button */}
-          <button
-            onClick={() => handleDigit("1")} // demo fallback shortcut
-            title="Biometric unlock available"
-            className="flex h-14 w-full items-center justify-center rounded-2xl border border-line/60 bg-card/40 text-muted transition-all hover:bg-card2 hover:text-fg active:scale-95"
-          >
-            <Fingerprint size={22} className="text-accent" />
-          </button>
+          <span aria-hidden="true" />
 
           {/* Zero */}
           <button
@@ -149,22 +141,18 @@ export function VaultLockScreen() {
           {/* Delete */}
           <button
             onClick={handleDelete}
-            disabled={pin.length === 0}
+            aria-label="Delete digit"
+            disabled={busy || pin.length === 0}
             className="flex h-14 w-full items-center justify-center rounded-2xl border border-line/60 bg-card/40 text-muted transition-all hover:bg-card2 hover:text-fg disabled:opacity-30 active:scale-95"
           >
             <Delete size={20} />
           </button>
         </div>
 
-        {/* Demo PIN hint */}
-        <div className="mt-4 flex items-center gap-1.5 rounded-xl border border-line bg-card2/60 px-3 py-1.5 text-[11px] text-muted">
-          <Info size={13} className="shrink-0 text-accent" />
-          <span>
-            Quick test PIN: <strong className="text-fg font-mono">1234</strong>
-          </span>
-        </div>
+        <p className="mt-4 flex items-center gap-2 text-xs text-muted" role="status">
+          <Info size={13} /> {busy ? "Opening vault…" : "Keep your PIN safe. It cannot be reset."}
+        </p>
       </motion.div>
     </div>
   );
 }
-

@@ -48,22 +48,19 @@ export function DestinationInput({
       skipRef.current = false;
       return;
     }
-    if (value.trim().length < 2) {
-      setResults([]);
-      setOpen(false);
-      return;
-    }
+    if (value.trim().length < 2) return;
     const ctrl = new AbortController();
-    setLoading(true);
     const timer = setTimeout(() => {
+      setLoading(true);
       fetch(`/api/geocode?q=${encodeURIComponent(value.trim())}`, { signal: ctrl.signal })
         .then((r) => r.json())
         .then((d: { results: GeoResult[] }) => {
+          if (ctrl.signal.aborted) return;
           setResults(d.results ?? []);
-          setOpen(true);
+          setOpen(boxRef.current?.contains(document.activeElement) ?? false);
         })
         .catch(() => {})
-        .finally(() => setLoading(false));
+        .finally(() => { if (!ctrl.signal.aborted) setLoading(false); });
     }, 320);
     return () => {
       clearTimeout(timer);
@@ -95,7 +92,13 @@ export function DestinationInput({
       <input
         autoFocus={autoFocus}
         value={value}
-        onChange={(e) => onChange(e.target.value)}
+        onChange={(e) => {
+          setResults([]);
+          setOpen(false);
+          setLoading(false);
+          onChange(e.target.value);
+        }}
+        onKeyDown={(e) => { if (e.key === "Escape") setOpen(false); }}
         onFocus={() => results.length > 0 && setOpen(true)}
         placeholder={placeholder}
         className={cn(

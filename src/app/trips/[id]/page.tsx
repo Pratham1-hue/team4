@@ -15,7 +15,6 @@ import {
   GripVertical,
   Plus,
   Trash2,
-  Check,
   Clock,
   Download,
   Printer,
@@ -29,9 +28,11 @@ import {
   ExternalLink,
   Search,
 } from "lucide-react";
+import { tripLink } from "@/lib/trip-share";
+import { addDays, extraCost } from "@/lib/utils";
 import { useApp } from "@/lib/store";
 import { CITIES, PLACES, placesByCity } from "@/lib/data";
-import type { Place, Trip } from "@/lib/types";
+import type { Place } from "@/lib/types";
 import {
   cn,
   dateRangeLabel,
@@ -51,14 +52,13 @@ import {
   Img,
   Modal,
   Segmented,
-  Stars,
   Tabs,
   type TabItem,
 } from "@/components/ui";
 import { WeatherStrip } from "@/components/weather-strip";
 import { TripMap } from "@/components/trip-map";
 import { BudgetPanel } from "@/components/budget-panel";
-import { GroupBudget } from "@/components/group-budget";
+import { GroupBudget, savedGroupLimit } from "@/components/group-budget";
 import { ShareModal } from "@/components/share-modal";
 
 type Tab = "itinerary" | "map" | "budget" | "collaborate";
@@ -74,7 +74,7 @@ const statusStyle: Record<string, string> = {
 export default function TripDetailPage() {
   const params = useParams<{ id: string }>();
   const router = useRouter();
-  const { trips, toast, updateTrip, removeTripItem, moveTripItem, addPlaceToTrip } = useApp();
+  const { hydrated, trips, toast, updateTrip, removeTripItem, moveTripItem, addPlaceToTrip } = useApp();
   const [tab, setTab] = useState<Tab>("itinerary");
   const [selectedDay, setSelectedDay] = useState(1);
   const [shareOpen, setShareOpen] = useState(false);
@@ -83,24 +83,19 @@ export default function TripDetailPage() {
   const [drag, setDrag] = useState<number | null>(null);
   const [mapDay, setMapDay] = useState<number | "all">("all");
   const [comment, setComment] = useState("");
-  const [comments, setComments] = useState([
-    { id: "c1", name: "Aarav", text: "Can we keep Day 2 lighter? The fort + sunset back-to-back might be a lot.", time: "2h ago" },
-    { id: "c2", name: "Mira", text: "Lassiwala before 11am or it sells out — adding it to the morning.", time: "1h ago" },
-  ]);
-  const [votes, setVotes] = useState<Record<string, { up: number; down: number; mine?: "up" | "down" }>>({});
-
   const trip = trips.find((t) => t.id === params?.id);
 
   const cityPlaces = useMemo(() => {
     if (!trip) return [];
     const c = CITIES.find((x) => trip.destination.toLowerCase().includes(x.name.toLowerCase()));
-    return c ? placesByCity(c.name) : PLACES.filter((p) => p.city === "Jaipur");
+    return c ? placesByCity(c.name) : [];
   }, [trip]);
 
   const day = trip?.itinerary.find((d) => d.day === selectedDay);
   const dayItems = day?.items ?? [];
   const dayPlaces = dayItems.map((i) => PLACES.find((p) => p.id === i.placeId)).filter(Boolean) as Place[];
 
+  if (!hydrated) return null;
   if (!trip) {
     return (
       <div className="mx-auto max-w-3xl px-4 py-20">
@@ -113,6 +108,16 @@ export default function TripDetailPage() {
       </div>
     );
   }
+
+  const comments = trip.comments ?? [];
+  const votes = trip.votes ?? {};
+  const postComment = () => {
+    if (!comment.trim()) return;
+    updateTrip(trip.id, { comments: [...comments, {
+      id: uid("c"), name: "You", text: comment.trim(), time: new Date().toLocaleString(),
+    }] });
+    setComment("");
+  };
 
   const allStops = trip.itinerary.flatMap((d) =>
     d.items
@@ -134,11 +139,16 @@ export default function TripDetailPage() {
     color: p.dayColor,
   }));
 
-  const budgetPlaces = allStops.length ? allStops : cityPlaces;
+  const budgetPlaces = allStops;
+
+  const confirmStop = (place: Place) => {
+    const over = extraCost(trip, allStops, place, savedGroupLimit(trip.id));
+    return !over || window.confirm(`Adding ${place.name} brings the estimate ₹${formatINR(over)} over the group limit. Consider replacing another paid stop. Add anyway?`);
+  };
 
   const addStop = (placeId: string) => {
     const p = PLACES.find((x) => x.id === placeId);
-    if (!p) return;
+    if (!p || !confirmStop(p)) return;
     const times = ["09:00", "12:30", "15:30", "18:30", "20:30"];
     const itinerary = trip.itinerary.map((d) =>
       d.day === selectedDay
@@ -171,9 +181,7 @@ export default function TripDetailPage() {
   const dayDate = (n: number) => {
     const d = trip.itinerary.find((x) => x.day === n);
     if (d?.date) return d.date;
-    const start = new Date(trip.startDate + "T12:00:00");
-    start.setDate(start.getDate() + n - 1);
-    return start.toISOString().slice(0, 10);
+    return addDays(trip.startDate, n - 1);
   };
 
   const addCandidates = cityPlaces.filter(
@@ -183,17 +191,20 @@ export default function TripDetailPage() {
   const voteCandidates = cityPlaces.filter((p) => !allStops.some((s) => s.id === p.id)).slice(0, 2);
 
   const vote = (placeId: string, dir: "up" | "down") => {
-    setVotes((v) => {
-      const cur = v[placeId] ?? { up: 0, down: 0 };
-      if (cur.mine === dir) return { ...v, [placeId]: { up: cur.up - (dir === "up" ? 1 : 0), down: cur.down - (dir === "down" ? 1 : 0) } };
-      const base = cur.mine ? { up: cur.up - (cur.mine === "up" ? 1 : 0), down: cur.down - (cur.mine === "down" ? 1 : 0) } : cur;
-      return { ...v, [placeId]: { up: base.up + (dir === "up" ? 1 : 0), down: base.down + (dir === "down" ? 1 : 0), mine: dir } };
-    });
+    const cur = votes[placeId] ?? { up: 0, down: 0 };
+    const mine = cur.mine === dir ? undefined : dir;
+    const result = {
+      mine,
+      up: cur.up - Number(cur.mine === "up") + Number(mine === "up"),
+      down: cur.down - Number(cur.mine === "down") + Number(mine === "down"),
+    };
+    updateTrip(trip.id, { votes: { ...votes, [placeId]: result } });
   };
 
   const applyVote = (placeId: string) => {
-    addPlaceToTrip(trip.id, placeId);
     const p = PLACES.find((x) => x.id === placeId);
+    if (!p || !confirmStop(p)) return;
+    addPlaceToTrip(trip.id, placeId);
     toast("Winner added", `${p?.name ?? "The place"} joined the trip.`);
   };
 
@@ -311,6 +322,7 @@ export default function TripDetailPage() {
                             exit={{ opacity: 0, height: 0 }}
                             draggable
                             onDragStart={() => setDrag(i)}
+                            onDragEnd={() => setDrag(null)}
                             onDragOver={(e) => e.preventDefault()}
                             onDrop={() => {
                               if (drag !== null && drag !== i) moveTripItem(trip.id, selectedDay, drag, i);
@@ -447,6 +459,7 @@ export default function TripDetailPage() {
           {tab === "budget" && (
             <div className="mx-auto max-w-4xl space-y-4">
               <GroupBudget
+                members={trip.members}
                 storageKey={`voyage-group-${trip.id}`}
                 defaultBudget={trip.budget}
                 onApply={(amount) => {
@@ -565,21 +578,15 @@ export default function TripDetailPage() {
                       value={comment}
                       onChange={(e) => setComment(e.target.value)}
                       onKeyDown={(e) => {
-                        if (e.key === "Enter" && comment.trim()) {
-                          setComments((c) => [...c, { id: uid("c"), name: "You", text: comment.trim(), time: "now" }]);
-                          setComment("");
-                        }
+                        if (e.key === "Enter") postComment();
                       }}
-                      placeholder="Add a comment or @mention…"
+                      placeholder="Add a local comment…"
                       className="flex-1 rounded-xl border border-line bg-card px-3 py-2 text-xs text-fg outline-none focus:border-accent"
                     />
                     <Button
                       size="sm"
-                      onClick={() => {
-                        if (!comment.trim()) return;
-                        setComments((c) => [...c, { id: uid("c"), name: "You", text: comment.trim(), time: "now" }]);
-                        setComment("");
-                      }}
+                      aria-label="Post comment"
+                      onClick={postComment}
                     >
                       <Send size={12} />
                     </Button>
@@ -589,6 +596,7 @@ export default function TripDetailPage() {
 
               <div className="space-y-4">
                 <GroupBudget
+                  members={trip.members}
                   storageKey={`voyage-group-${trip.id}`}
                   defaultBudget={trip.budget}
                   onApply={(amount) => {
@@ -602,7 +610,7 @@ export default function TripDetailPage() {
                     <Button variant="outline" size="sm" className="w-full justify-start" onClick={() => setShareOpen(true)}><Share2 size={13} /> Invite by link / WhatsApp</Button>
                     <Button variant="outline" size="sm" className="w-full justify-start" onClick={() => downloadICS(trip)}><Download size={13} /> Add to calendar (.ics)</Button>
                     <Button variant="outline" size="sm" className="w-full justify-start" onClick={() => window.print()}><Printer size={13} /> Print / save PDF</Button>
-                    <Button variant="outline" size="sm" className="w-full justify-start" onClick={() => router.push(`/share/${trip.id}`)}><ExternalLink size={13} /> Open public page</Button>
+                    <Button variant="outline" size="sm" className="w-full justify-start" onClick={() => router.push(tripLink(trip))}><ExternalLink size={13} /> Open public page</Button>
                   </div>
                 </Card>
               </div>
