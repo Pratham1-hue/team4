@@ -1,18 +1,18 @@
+import { isDate } from "@/lib/utils";
 import { NextResponse } from "next/server";
 import type { TrainInfo, TrainStation } from "@/lib/flights/types";
 
 export async function GET(req: Request) {
   const { searchParams } = new URL(req.url);
-  const trainQuery = searchParams.get("train") || "12015";
-  const pnrQuery = searchParams.get("pnr");
-
-  // Read active RapidAPI key
-  const rapidApiKey = process.env.RAPIDAPI_KEY;
-  if (rapidApiKey) {
-    console.log(`[RapidAPI] Verified active key present: ${rapidApiKey.slice(0, 10)}...`);
+  const trainQuery = searchParams.get("train") ?? "";
+  const date = searchParams.get("date") ?? new Date().toISOString().slice(0, 10);
+  if (!isDate(date) || !/^\d{5}$/.test(trainQuery)) {
+    return NextResponse.json({ error: "Invalid train or date" }, { status: 400 });
+  }
+  if (trainQuery !== "12015" || searchParams.has("pnr")) {
+    return NextResponse.json({ error: "No simulated route for this selection" }, { status: 404 });
   }
 
-  // Realistic live train tracking for popular Indian Railways trains
   const stations: TrainStation[] = [
     {
       code: "NDLS",
@@ -79,11 +79,11 @@ export async function GET(req: Request) {
   ];
 
   const trainData: TrainInfo = {
-    id: `train-${trainQuery}`,
-    trainNumber: trainQuery === "12015" ? "12015" : trainQuery,
+    source: "simulated",
+    id: `train-${trainQuery}-${date}`,
+    trainNumber: trainQuery,
     trainName: "Ajmer Shatabdi Express",
-    pnr: pnrQuery || "2481928371",
-    date: new Date().toISOString().slice(0, 10),
+    date,
     origin: {
       code: "NDLS",
       name: "New Delhi",

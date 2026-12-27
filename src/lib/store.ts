@@ -2,8 +2,8 @@
 
 import { create } from "zustand";
 import type { Preferences, Trip } from "./types";
-import { SEED_TRIPS } from "./data";
-import { uid } from "./utils";
+import { SEED_TRIPS, placeById } from "./data";
+import { addDays, uid } from "./utils";
 
 const KEY = "voyage-ai-state-v1";
 
@@ -57,15 +57,32 @@ interface AppState {
   moveTripItem: (tripId: string, day: number, from: number, to: number) => void;
 }
 
+function restoreTrips(trips: Trip[]) {
+  return trips.filter((trip) => trip && typeof trip.id === "string" && typeof trip.title === "string"
+    && typeof trip.destination === "string" && typeof trip.country === "string"
+    && Number.isInteger(trip.days) && trip.days >= 1 && trip.days <= 21
+    && Array.isArray(trip.members) && trip.members.length && trip.members.every((m) => typeof m?.name === "string")
+    && Array.isArray(trip.itinerary) && trip.itinerary.every((d) => Array.isArray(d?.items)))
+    .map((trip) => {
+      if (trip.itinerary.length >= trip.days) return trip;
+      return {
+        ...trip,
+        itinerary: Array.from({ length: trip.days }, (_, i) =>
+          trip.itinerary.find((d) => d.day === i + 1) ?? { day: i + 1, date: addDays(trip.startDate, i), items: [] }
+        ),
+      };
+    });
+}
+
 const write = (state: Partial<Persisted>) => {
   if (typeof window === "undefined") return;
   try {
     localStorage.setItem(
       KEY,
-      JSON.stringify({ theme: state.theme ?? "light", trips: state.trips ?? SEED_TRIPS, preferences: state.preferences ?? DEFAULT_PREFS })
+      JSON.stringify({ taste: state.taste, theme: state.theme ?? "light", trips: state.trips ?? SEED_TRIPS, preferences: state.preferences ?? DEFAULT_PREFS })
     );
   } catch {
-    // storage unavailable — ignore
+    useApp.getState().toast("Changes are temporary", "Device storage is unavailable or full.", "error");
   }
 };
 
@@ -96,7 +113,8 @@ export const useApp = create<AppState>((set, get) => ({
         const parsed = JSON.parse(raw) as Partial<Persisted>;
         set({
           theme: parsed.theme === "dark" ? "dark" : "light",
-          trips: Array.isArray(parsed.trips) && parsed.trips.length ? parsed.trips : SEED_TRIPS,
+          taste: parsed.taste ?? {},
+          trips: Array.isArray(parsed.trips) ? restoreTrips(parsed.trips) : SEED_TRIPS,
           preferences: { ...DEFAULT_PREFS, ...(parsed.preferences || {}) },
           hydrated: true,
         });
@@ -124,6 +142,7 @@ export const useApp = create<AppState>((set, get) => ({
       taste[tag] = (taste[tag] || 0) + weight;
     });
     set({ taste });
+    write(get());
   },
 
   addTrip: (trip) => {
@@ -147,6 +166,9 @@ export const useApp = create<AppState>((set, get) => ({
       id: newId,
       title: `${trip.title} (Remix)`,
       status: "draft",
+      visibility: "private",
+      comments: [],
+      votes: {},
       createdAt: new Date().toISOString().slice(0, 10),
       itinerary: trip.itinerary.map((d) => ({
         ...d,
@@ -165,6 +187,8 @@ export const useApp = create<AppState>((set, get) => ({
   },
 
   addPlaceToTrip: (tripId, placeId) => {
+    const place = placeById(placeId);
+    if (!place) return;
     const trips = get().trips.map((t) => {
       if (t.id !== tripId) return t;
       const itinerary = [...t.itinerary];
@@ -183,8 +207,8 @@ export const useApp = create<AppState>((set, get) => ({
             id: uid("item"),
             placeId,
             time: times[Math.min(day.items.length, times.length - 1)],
-            duration: "1.5 hrs",
-            cost: 0,
+            duration: place.duration,
+            cost: place.price,
           },
         ],
       };
@@ -216,11 +240,12 @@ export const useApp = create<AppState>((set, get) => ({
         ...t,
         itinerary: t.itinerary.map((d) => {
           if (d.day !== day) return d;
+          if (from < 0 || to < 0 || from >= d.items.length || to >= d.items.length) return d;
           const items = [...d.items];
           const [moved] = items.splice(from, 1);
           if (!moved) return d;
           items.splice(to, 0, moved);
-          return { ...d, items };
+          return { ...d, items: items.map((item, i) => ({ ...item, time: d.items[i].time })) };
         }),
       };
     });

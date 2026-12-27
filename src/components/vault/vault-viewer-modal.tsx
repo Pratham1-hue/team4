@@ -1,16 +1,11 @@
 "use client";
 
-import { useEffect } from "react";
+import { FilePreview } from "./file-preview";
+import { useEffect, useState } from "react";
 import {
-  FileText,
-  Download,
   Printer,
-  Calendar,
   Lock,
-  Shield,
-  Clock,
   Share2,
-  ExternalLink,
   WifiOff,
 } from "lucide-react";
 import type { VaultDocument } from "@/lib/vault/types";
@@ -25,21 +20,23 @@ interface Props {
 }
 
 export function VaultViewerModal({ doc, onClose, onShare }: Props) {
-  const { logAudit } = useVault();
+  const { logAudit, openDocument } = useVault();
   const { toast } = useApp();
+  const [file, setFile] = useState<File | null>(null);
+  const [failed, setFailed] = useState(false);
 
   useEffect(() => {
-    if (doc) {
-      logAudit(doc.id, doc.name, "viewed");
-    }
-  }, [doc, logAudit]);
+    if (!doc) return;
+    let cancelled = false;
+    openDocument(doc.id).then((original) => {
+      if (cancelled) return;
+      setFile(original);
+      logAudit(doc.id, "viewed").catch(() => toast("Audit log unavailable", undefined, "error"));
+    }).catch(() => { if (!cancelled) setFailed(true); });
+    return () => { cancelled = true; };
+  }, [doc, logAudit, openDocument, toast]);
 
   if (!doc) return null;
-
-  const handleDownload = () => {
-    logAudit(doc.id, doc.name, "downloaded");
-    toast("Downloaded", `Saved ${doc.name} to downloads`, "success");
-  };
 
   const handlePrint = () => {
     window.print();
@@ -68,32 +65,15 @@ export function VaultViewerModal({ doc, onClose, onShare }: Props) {
 
           <div className="flex items-center gap-1.5 text-xs text-muted">
             <Lock size={12} className="text-accent" />
-            <span>Decrypted via Session Key</span>
+            <span>Local vault</span>
           </div>
         </div>
 
-        {/* Document Display Canvas */}
-        <div className="relative min-h-[300px] w-full overflow-hidden rounded-2xl border border-line bg-card2 flex items-center justify-center p-4">
-          {doc.previewThumbnail ? (
-            <img
-              src={doc.previewThumbnail}
-              alt={doc.name}
-              className="max-h-[420px] w-auto rounded-xl object-contain shadow-md"
-            />
-          ) : (
-            <div className="flex flex-col items-center gap-3 text-center py-10">
-              <div className="grid h-16 w-16 place-items-center rounded-2xl bg-accent-soft text-accent">
-                <FileText size={32} />
-              </div>
-              <div>
-                <p className="text-sm font-bold text-fg">{doc.name}</p>
-                <p className="text-xs text-muted font-mono mt-1">
-                  Type: {doc.mimeType} · Size: {Math.round(doc.fileSize / 1024)} KB
-                </p>
-              </div>
-            </div>
-          )}
-        </div>
+        {file ? (
+          <FilePreview file={file} onDownload={() => {
+            logAudit(doc.id, "downloaded").catch(() => toast("Audit log unavailable", undefined, "error"));
+          }} />
+        ) : <p role="status">{failed ? "Original file unavailable. Please upload it again." : "Decrypting…"}</p>}
 
         {/* Metadata Details */}
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 rounded-xl border border-line bg-card2/40 p-3 text-xs">
@@ -123,6 +103,7 @@ export function VaultViewerModal({ doc, onClose, onShare }: Props) {
           <Button
             variant="outline"
             size="sm"
+            disabled={!file}
             onClick={() => {
               onClose();
               onShare(doc);
@@ -137,14 +118,9 @@ export function VaultViewerModal({ doc, onClose, onShare }: Props) {
               <Printer size={13} />
               <span>Print</span>
             </Button>
-            <Button size="sm" onClick={handleDownload}>
-              <Download size={13} />
-              <span>Export File</span>
-            </Button>
           </div>
         </div>
       </div>
     </Modal>
   );
 }
-

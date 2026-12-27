@@ -1,95 +1,65 @@
-/**
- * IndexedDB encrypted blob store for offline document access.
- */
+import type { SealedData } from "./crypto";
 
-const DB_NAME = "voyage_vault_db";
-const DB_VERSION = 1;
-const STORE_NAME = "offline_docs";
+const STORE = "offline_docs";
+const INDEX = "vault-index-v2";
+
+export interface VaultIndex extends SealedData {
+  salt: Uint8Array<ArrayBuffer>;
+  revision: string;
+}
 
 function openDB(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    if (typeof window === "undefined" || !window.indexedDB) {
-      reject(new Error("IndexedDB not supported in this environment"));
-      return;
-    }
-
-    const request = window.indexedDB.open(DB_NAME, DB_VERSION);
-
-    request.onupgradeneeded = (event) => {
-      const db = (event.target as IDBOpenDBRequest).result;
-      if (!db.objectStoreNames.contains(STORE_NAME)) {
-        db.createObjectStore(STORE_NAME, { keyPath: "id" });
-      }
-    };
-
+    const request = indexedDB.open("voyage_vault_db", 1);
+    request.onupgradeneeded = () => request.result.createObjectStore(STORE, { keyPath: "id" });
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);
   });
 }
 
-export async function storeOfflineDocument(
-  id: string,
-  data: { encryptedData: string; iv: string; salt: string; mimeType: string; name: string }
-): Promise<void> {
+async function read<T>(id: string): Promise<T | undefined> {
   const db = await openDB();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, "readwrite");
-    const store = tx.objectStore(STORE_NAME);
-    const req = store.put({ id, ...data, savedAt: new Date().toISOString() });
-    req.onsuccess = () => resolve();
-    req.onerror = () => reject(req.error);
-  });
-}
-
-export async function getOfflineDocument(id: string): Promise<{
-  id: string;
-  encryptedData: string;
-  iv: string;
-  salt: string;
-  mimeType: string;
-  name: string;
-} | null> {
   try {
-    const db = await openDB();
-    return new Promise((resolve, reject) => {
-      const tx = db.transaction(STORE_NAME, "readonly");
-      const store = tx.objectStore(STORE_NAME);
-      const req = store.get(id);
-      req.onsuccess = () => resolve(req.result || null);
-      req.onerror = () => reject(req.error);
+    const request = db.transaction(STORE).objectStore(STORE).get(id);
+    return await new Promise<T | undefined>((resolve, reject) => {
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
     });
-  } catch {
-    return null;
+  } finally {
+    db.close();
   }
 }
 
-export async function removeOfflineDocument(id: string): Promise<void> {
+export const readIndex = () => read<VaultIndex>(INDEX);
+export const readFile = (id: string) => read<SealedData>(id);
+
+// Commit the encrypted catalogue and file changes together, including across tabs.
+export async function commitVault(
+  expectedRevision: string | undefined,
+  index: VaultIndex,
+  files: Map<string, SealedData | null>
+) {
+  const db = await openDB();
   try {
-    const db = await openDB();
-    return new Promise((resolve, reject) => {
-      const tx = db.transaction(STORE_NAME, "readwrite");
-      const store = tx.objectStore(STORE_NAME);
-      const req = store.delete(id);
-      req.onsuccess = () => resolve();
-      req.onerror = () => reject(req.error);
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE, "readwrite");
+      const store = tx.objectStore(STORE);
+      const current = store.get(INDEX);
+      tx.oncomplete = () => resolve();
+      tx.onabort = () => reject(tx.error ?? new Error("Vault changed in another tab. Lock and reopen it."));
+      current.onsuccess = () => {
+        if (current.result?.revision !== expectedRevision) {
+          tx.abort();
+          return;
+        }
+        for (const [id, data] of files) {
+          if (data) store.put({ id, ...data });
+          else store.delete(id);
+        }
+        store.put({ ...index, id: INDEX });
+      };
     });
-  } catch {
-    // ignore
+  } finally {
+    db.close();
   }
 }
-
-export async function listOfflineDocumentIds(): Promise<string[]> {
-  try {
-    const db = await openDB();
-    return new Promise((resolve, reject) => {
-      const tx = db.transaction(STORE_NAME, "readonly");
-      const store = tx.objectStore(STORE_NAME);
-      const req = store.getAllKeys();
-      req.onsuccess = () => resolve((req.result as string[]) || []);
-      req.onerror = () => reject(req.error);
-    });
-  } catch {
-    return [];
-  }
-}
-

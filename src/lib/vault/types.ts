@@ -16,11 +16,8 @@ export interface VaultDocument {
   tripName?: string;
   fileType: "pdf" | "image" | "document";
   fileSize: number;
-  encryptedData: string; // Base64 ciphertext
-  iv: string; // Base64 IV
-  salt: string; // Base64 salt
+  fileName: string;
   mimeType: string;
-  previewThumbnail?: string; // Optional thumbnail data URL
   expiryDate?: string; // ISO date string YYYY-MM-DD
   isOffline: boolean;
   documentNumber?: string; // Passport number, PNR, Booking ID
@@ -49,21 +46,3 @@ export interface VaultAuditEntry {
   device: string;
   ip?: string;
 }
-
-export interface VaultShareLink {
-  token: string;
-  documentId: string;
-  documentName: string;
-  expiresAt: string;
-  createdAt: string;
-  accessCount: number;
-  maxAccess?: number;
-}
-
-export interface VaultPinSetup {
-  pinHash: string;
-  salt: string;
-  biometricsEnabled: boolean;
-  biometricsCredentialId?: string;
-}
-

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { weatherIcon, weatherLabel } from "@/lib/utils";
+import { addDays, isDate, weatherIcon, weatherLabel } from "@/lib/utils";
 
 const DAY = 86400000;
 const iso = (d: Date) => d.toISOString().slice(0, 10);
@@ -13,27 +13,33 @@ interface DailyApi {
   wind_speed_10m_max?: number[];
 }
 
-function mapDays(
-  data: DailyApi,
-  targetDates: string[],
-  source: "forecast" | "typical"
-) {
-  const times = data.time ?? [];
-  return targetDates.map((date, i) => {
-    const idx = Math.min(i, times.length - 1);
-    const code = data.weather_code?.[idx] ?? 1;
+function mapDays(data: DailyApi, dates: string[], start: string, source: "forecast" | "typical") {
+  return dates.map((date, i) => {
+    const idx = data.time?.indexOf(addDays(start, i)) ?? -1;
+    const code = data.weather_code?.[idx];
+    const max = data.temperature_2m_max?.[idx];
+    const min = data.temperature_2m_min?.[idx];
+    const rain = data.precipitation_sum?.[idx];
+    const wind = data.wind_speed_10m_max?.[idx];
+    if (idx < 0 || code == null || max == null || min == null || rain == null || wind == null ||
+        ![code, max, min, rain, wind].every(Number.isFinite)) throw new Error("Incomplete weather");
     return {
-      date,
-      code,
-      label: weatherLabel(code),
-      icon: weatherIcon(code),
-      tMax: Math.round(data.temperature_2m_max?.[idx] ?? 24),
-      tMin: Math.round(data.temperature_2m_min?.[idx] ?? 14),
-      rain: Math.round((data.precipitation_sum?.[idx] ?? 0) * 10) / 10,
-      wind: Math.round(data.wind_speed_10m_max?.[idx] ?? 10),
-      source,
+      date, code, label: weatherLabel(code), icon: weatherIcon(code),
+      tMax: Math.round(max), tMin: Math.round(min), rain: Math.round(rain * 10) / 10,
+      wind: Math.round(wind), source,
     };
   });
+}
+
+interface ForecastDay {
+  date: string;
+  day: {
+    condition: { text: string; code: number };
+    maxtemp_c: number;
+    mintemp_c: number;
+    totalprecip_mm: number;
+    maxwind_kph: number;
+  };
 }
 
 // WeatherAPI.com integration helper
@@ -43,22 +49,29 @@ async function fetchWeatherApiKey(lat: number, lng: number, days = 7) {
 
   try {
     const url = `https://api.weatherapi.com/v1/forecast.json?key=${apiKey}&q=${lat},${lng}&days=${days}&aqi=no&alerts=no`;
-    const res = await fetch(url, { next: { revalidate: 1800 } });
+    const res = await fetch(url, { signal: AbortSignal.timeout(5000), next: { revalidate: 1800 } });
     if (!res.ok) return null;
     const data = await res.json();
-    const forecastdays = data?.forecast?.forecastday || [];
+    const forecastdays: ForecastDay[] = data?.forecast?.forecastday || [];
 
-    return forecastdays.map((fd: any) => ({
-      date: fd.date,
-      code: fd.day.condition.code > 1000 ? 2 : 0,
-      label: fd.day.condition.text,
-      icon: fd.day.condition.icon ? `https:${fd.day.condition.icon}` : "☀️",
-      tMax: Math.round(fd.day.maxtemp_c),
-      tMin: Math.round(fd.day.mintemp_c),
-      rain: fd.day.totalprecip_mm || 0,
-      wind: Math.round(fd.day.maxwind_kph),
-      source: "forecast" as const,
-    }));
+    return forecastdays.filter(({ day }) =>
+      [day.maxtemp_c, day.mintemp_c, day.totalprecip_mm, day.maxwind_kph].every(Number.isFinite)
+    ).map((fd) => {
+      const label = fd.day.condition.text;
+      const code = /thunder/i.test(label) ? 95 : /snow/i.test(label) ? 71 :
+        /rain|drizzle|shower/i.test(label) ? 61 : fd.day.condition.code === 1000 ? 0 : 2;
+      return {
+        date: fd.date,
+        code,
+        label,
+        icon: weatherIcon(code),
+        tMax: Math.round(fd.day.maxtemp_c),
+        tMin: Math.round(fd.day.mintemp_c),
+        rain: fd.day.totalprecip_mm || 0,
+        wind: Math.round(fd.day.maxwind_kph),
+        source: "forecast" as const,
+      };
+    });
   } catch {
     return null;
   }
@@ -70,28 +83,29 @@ export async function GET(req: NextRequest) {
   const lng = Number(p.get("lng"));
   const name = p.get("name") ?? "Destination";
 
-  if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
-    return NextResponse.json({ error: "lat and lng are required" }, { status: 400 });
+  if (!p.get("lat")?.trim() || !p.get("lng")?.trim() || !Number.isFinite(lat) || !Number.isFinite(lng)
+      || Math.abs(lat) > 90 || Math.abs(lng) > 180) {
+    return NextResponse.json({ error: "Valid coordinates required" }, { status: 400 });
   }
 
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  const startParam = p.get("start");
-  const endParam = p.get("end");
-
-  const start = startParam ? new Date(startParam + "T12:00:00") : new Date(today);
-  const end = endParam ? new Date(endParam + "T12:00:00") : new Date(today.getTime() + 4 * DAY);
-  const dayCount = Math.max(1, Math.min(16, Math.round((end.getTime() - start.getTime()) / DAY) + 1));
-  const targetDates = Array.from({ length: dayCount }, (_, i) => iso(new Date(start.getTime() + i * DAY)));
-
-  const diffFromToday = Math.round((start.getTime() - today.getTime()) / DAY);
-  const useForecast = diffFromToday >= -1 && diffFromToday <= 14;
+  const today = iso(new Date());
+  const start = p.get("start") ?? today;
+  const requestedEnd = p.get("end");
+  if (!isDate(start) || (requestedEnd !== null && (!isDate(requestedEnd) || requestedEnd < start))) {
+    return NextResponse.json({ error: "Invalid date range" }, { status: 400 });
+  }
+  const end = requestedEnd ?? addDays(start, 4);
+  const dayCount = Math.min(16, (Date.parse(end) - Date.parse(start)) / DAY + 1);
+  const targetDates = Array.from({ length: dayCount }, (_, i) => addDays(start, i));
+  const diff = (Date.parse(start) - Date.parse(today)) / DAY;
+  const useForecast = diff >= -1 && diff + dayCount <= 16;
 
   try {
     // If WeatherAPI.com key is configured and active, prefer it for live forecasts
-    if (useForecast && process.env.WEATHER_API_KEY) {
-      const weatherApiDays = await fetchWeatherApiKey(lat, lng, Math.min(dayCount, 7));
-      if (weatherApiDays && weatherApiDays.length > 0) {
+    if (useForecast && diff >= 0 && diff + dayCount <= 7 && process.env.WEATHER_API_KEY) {
+      const results = await fetchWeatherApiKey(lat, lng, diff + dayCount);
+      const weatherApiDays = targetDates.map((date) => results?.find((day) => day.date === date));
+      if (weatherApiDays.every(Boolean)) {
         return NextResponse.json({
           city: name,
           latitude: lat,
@@ -104,54 +118,30 @@ export async function GET(req: NextRequest) {
       }
     }
 
-    if (useForecast) {
-      const endForecast = iso(new Date(Math.min(start.getTime() + (dayCount - 1) * DAY, today.getTime() + 15 * DAY)));
-      const url =
-        `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lng}` +
-        `&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,wind_speed_10m_max` +
-        `&timezone=auto&start_date=${iso(start)}&end_date=${endForecast}`;
-      const res = await fetch(url, { next: { revalidate: 1800 } });
-      if (!res.ok) throw new Error(`forecast ${res.status}`);
-      const data = (await res.json()) as { daily?: DailyApi };
-      const daily = mapDays(data.daily ?? {}, targetDates, "forecast");
-      return NextResponse.json({
-        city: name,
-        latitude: lat,
-        longitude: lng,
-        daily,
-        source: "forecast",
-        fetchedAt: new Date().toISOString(),
-        attribution: "Weather data by Open-Meteo & WeatherAPI",
-      });
+    // Keep forecast and historical observations distinct. Never repeat a partial
+    // response as if it contained readings for the remaining days.
+    const from = new Date(start);
+    if (!useForecast) {
+      const lastCompleteYear = new Date(today).getUTCFullYear() - 1;
+      from.setUTCFullYear(Math.min(from.getUTCFullYear(), lastCompleteYear));
+      if (iso(from) !== start && start.endsWith("-02-29") && from.getUTCMonth() === 2) from.setUTCDate(0);
+      if (addDays(iso(from), dayCount - 1) >= addDays(today, -7)) from.setUTCFullYear(from.getUTCFullYear() - 1);
     }
-
-    // Historical same-period data = "typical weather" for future trips
-    const histStart = new Date(start);
-    const histEnd = new Date(end);
-    histStart.setFullYear(histStart.getFullYear() - 1);
-    histEnd.setFullYear(histEnd.getFullYear() - 1);
-
-    const url =
-      `https://archive-api.open-meteo.com/v1/archive?latitude=${lat}&longitude=${lng}` +
-      `&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,wind_speed_10m_max` +
-      `&timezone=auto&start_date=${iso(histStart)}&end_date=${iso(histEnd)}`;
-    const res = await fetch(url, { next: { revalidate: 86400 } });
-    if (!res.ok) throw new Error(`archive ${res.status}`);
-    const data = (await res.json()) as { daily?: DailyApi };
-    const daily = mapDays(data.daily ?? {}, targetDates, "typical");
+    const host = useForecast ? "api.open-meteo.com/v1/forecast" : "archive-api.open-meteo.com/v1/archive";
+    const url = `https://${host}?latitude=${lat}&longitude=${lng}` +
+      "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,wind_speed_10m_max" +
+      `&timezone=auto&start_date=${iso(from)}&end_date=${addDays(iso(from), dayCount - 1)}`;
+    const res = await fetch(url, { signal: AbortSignal.timeout(6000), next: { revalidate: useForecast ? 1800 : 86400 } });
+    if (!res.ok) throw new Error("Weather unavailable");
+    const data = await res.json();
+    const source = useForecast ? "forecast" : "typical";
     return NextResponse.json({
-      city: name,
-      latitude: lat,
-      longitude: lng,
-      daily,
-      source: "typical",
-      fetchedAt: new Date().toISOString(),
-      attribution: "Historical typical weather (archive data)",
+      city: name, latitude: lat, longitude: lng,
+      daily: mapDays(data.daily, targetDates, iso(from), source),
+      source, fetchedAt: new Date().toISOString(),
+      attribution: useForecast ? "Weather data by Open-Meteo" : "Historical weather from Open-Meteo",
     });
-  } catch (err: any) {
-    return NextResponse.json(
-      { error: err?.message || "Failed to fetch weather" },
-      { status: 502 }
-    );
+  } catch {
+    return NextResponse.json({ error: "Weather unavailable" }, { status: 502 });
   }
 }

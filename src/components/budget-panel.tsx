@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useMemo } from "react";
+import { useMemo } from "react";
 import {
   Plane,
   Hotel,
@@ -10,11 +10,8 @@ import {
   ShieldCheck,
   Info,
   IndianRupee,
-  SlidersHorizontal,
-  UtensilsCrossed,
-  Compass,
-  Footprints,
 } from "lucide-react";
+import { CITIES } from "@/lib/data";
 import type { Place, CategoryBudgets } from "@/lib/types";
 import { cn, computeCost, flightEstimate, formatINR, haversineKm, stayEstimate } from "@/lib/utils";
 import { Badge, Range } from "@/components/ui";
@@ -24,12 +21,13 @@ function Donut({ lines, total }: { lines: { label: string; value: number; color:
   const stroke = 17;
   const r = (size - stroke) / 2;
   const c = 2 * Math.PI * r;
-  let offset = 0;
   return (
     <div className="relative mx-auto" style={{ width: size, height: size }}>
       <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} className="-rotate-90">
         <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="var(--card-2)" strokeWidth={stroke} />
-        {lines.map((l) => {
+        {lines.map((l, index) => {
+          const before = lines.slice(0, index).reduce((sum, line) => sum + line.value, 0);
+          const offset = total > 0 ? (before / total) * c : 0;
           const len = total > 0 ? (l.value / total) * c : 0;
           const el = (
             <circle
@@ -45,14 +43,13 @@ function Donut({ lines, total }: { lines: { label: string; value: number; color:
               strokeLinecap="round"
             />
           );
-          offset += len;
           return el;
         })}
       </svg>
       <div className="absolute inset-0 flex flex-col items-center justify-center">
         <div className="text-[10px] font-bold uppercase tracking-wider text-muted">Total</div>
         <div className="text-2xl font-extrabold tracking-tight text-fg">₹{formatINR(total)}</div>
-        <div className="text-[10px] text-muted">all-in estimate</div>
+        <div className="text-[10px] text-muted">excludes flights</div>
       </div>
     </div>
   );
@@ -70,8 +67,6 @@ export function BudgetPanel({
   end,
   origin = { name: "Ahmedabad", lat: 23.0225, lng: 72.5714 },
   onBudgetChange,
-  categoryBudgets,
-  onCategoryBudgetsChange,
 }: {
   places: Place[];
   days: number;
@@ -87,8 +82,7 @@ export function BudgetPanel({
   categoryBudgets?: CategoryBudgets;
   onCategoryBudgetsChange?: (b: CategoryBudgets) => void;
 }) {
-  const [showCategoryBreakdown, setShowCategoryBreakdown] = useState(false);
-  const dest = useMemo(() => places[0] ?? null, [places]);
+  const dest = useMemo(() => CITIES.find((c) => c.name === city) ?? places[0], [places, city]);
   const cost = useMemo(
     () => computeCost(places, days, travellers, { city, pace, budget }),
     [places, days, travellers, city, pace, budget]
@@ -177,7 +171,7 @@ export function BudgetPanel({
             <Badge variant="outline">Indicative</Badge>
           </div>
           <div className="text-lg font-extrabold text-fg">≈ ₹{formatINR(stayPerNight)} <span className="text-xs font-medium text-muted">/ night</span></div>
-          <div className="text-[11px] text-muted">3★ mid-range · {Math.max(1, days - 1)} nights · {Math.ceil(travellers / 2)} room(s)</div>
+          <div className="text-[11px] text-muted">3★ mid-range · {Math.max(0, days - 1)} nights · {Math.ceil(travellers / 2)} room(s)</div>
           <div className="mt-3 flex flex-wrap gap-2">
             <a href={gh} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 rounded-lg bg-accent-soft px-2.5 py-1.5 text-[11px] font-bold text-accent hover:brightness-95">
               Google Hotels <ExternalLink size={11} />
@@ -201,7 +195,7 @@ export function BudgetPanel({
         {[
           { label: "Per day", value: `₹${formatINR(Math.round(cost.total / Math.max(1, days)))}` },
           { label: "Per person/day", value: `₹${formatINR(Math.round(cost.total / Math.max(1, days) / travellers))}` },
-          { label: "Nights", value: `${Math.max(1, days - 1)}` },
+          { label: "Nights", value: `${Math.max(0, days - 1)}` },
           { label: "Travellers", value: `${travellers}` },
         ].map((s) => (
           <div key={s.label} className="rounded-xl border border-line bg-card2/50 px-3 py-2.5">

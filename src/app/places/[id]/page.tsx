@@ -19,8 +19,10 @@ import {
   CalendarDays,
 } from "lucide-react";
 import { PLACES } from "@/lib/data";
+import { savedGroupLimit } from "@/components/group-budget";
+import { extraCost } from "@/lib/utils";
 import { useApp } from "@/lib/store";
-import { cn, formatINR, googleMapsPlace } from "@/lib/utils";
+import { formatINR, googleMapsPlace } from "@/lib/utils";
 import { Badge, Button, Card, EmptyState, Img, Stars } from "@/components/ui";
 
 export default function PlacePage() {
@@ -28,7 +30,8 @@ export default function PlacePage() {
   const router = useRouter();
   const { trips, addPlaceToTrip, toast } = useApp();
   const place = PLACES.find((p) => p.id === params?.id);
-  const [tripId, setTripId] = useState(trips[0]?.id ?? "");
+  const [selectedTrip, setTripId] = useState("");
+  const tripId = selectedTrip || trips.find((t) => t.destination === place?.city)?.id || trips[0]?.id || "";
 
   const similar = useMemo(() => {
     if (!place) return [];
@@ -53,8 +56,12 @@ export default function PlacePage() {
       toast("No trip yet", "Plan a trip first, then add this place.", "info");
       return;
     }
-    addPlaceToTrip(tripId, place.id);
     const t = trips.find((x) => x.id === tripId);
+    if (!t) return;
+    const stops = t.itinerary.flatMap((d) => d.items.flatMap((item) => PLACES.filter((p) => p.id === item.placeId)));
+    const over = extraCost(t, stops, place, savedGroupLimit(t.id));
+    if (over && !window.confirm(`This stop brings the estimate ₹${over} over the group limit. Consider replacing another paid stop. Add anyway?`)) return;
+    addPlaceToTrip(tripId, place.id);
     toast("Added to trip", `${place.name} → ${t?.title ?? "your trip"}.`);
   };
 

@@ -1,11 +1,13 @@
 "use client";
 
+import { useSyncExternalStore } from "react";
+import { readTrip } from "@/lib/trip-share";
+import { localDate, uid } from "@/lib/utils";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import {
   MapPin,
   CalendarDays,
-  Users,
   Wallet,
   Sparkles,
   Copy,
@@ -19,11 +21,18 @@ import { computeCost, dateRangeLabel, formatDate, formatINR } from "@/lib/utils"
 import { AvatarStack, Badge, Button, Card, EmptyState, Img } from "@/components/ui";
 import { WeatherStrip } from "@/components/weather-strip";
 
+function subscribe(listener: () => void) {
+  window.addEventListener("hashchange", listener);
+  return () => window.removeEventListener("hashchange", listener);
+}
+
 export default function SharePage() {
   const params = useParams<{ id: string }>();
   const router = useRouter();
-  const { trips, duplicateTrip, toast } = useApp();
-  const trip = trips.find((t) => t.id === params?.id);
+  const { trips, addTrip, preferences, hydrated, toast } = useApp();
+  const hash = useSyncExternalStore(subscribe, () => location.hash, () => "");
+  if (!hydrated) return null;
+  const trip = hash ? readTrip(params.id, hash) : trips.find((t) => t.id === params.id && t.visibility === "public");
 
   if (!trip) {
     return (
@@ -47,13 +56,14 @@ export default function SharePage() {
   );
 
   const remix = () => {
-    const id = duplicateTrip(trip.id);
-    if (id) {
-      toast("Trip remixed", "A copy is now in your library.");
-      router.push(`/trips/${id}`);
-    } else {
-      router.push("/plan");
-    }
+    const id = uid("trip");
+    addTrip({
+      ...trip, id, title: `${trip.title} (Remix)`, status: "draft", visibility: "private",
+      createdAt: localDate(),
+      members: trip.members.map((member, i) => i ? member : { ...member, name: preferences.name, role: "owner" }),
+    });
+    toast("Trip remixed", "A copy is now in your library.");
+    router.push(`/trips/${id}`);
   };
 
   return (
@@ -63,7 +73,7 @@ export default function SharePage() {
         <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/35 to-black/20" />
         <div className="absolute inset-x-0 top-0 mx-auto flex max-w-6xl items-center justify-between px-4 py-4 sm:px-6">
           <Link href="/" className="inline-flex items-center gap-2 rounded-full bg-black/30 px-3 py-1.5 text-xs font-bold text-white backdrop-blur">
-            <span className="grid h-5 w-5 place-items-center rounded-md bg-accent"><Sparkles size={11} /></span> Voyage AI
+            <span className="grid h-5 w-5 place-items-center rounded-md bg-accent"><Sparkles size={11} /></span> Yatri
           </Link>
           <Badge variant="glass"><ShieldCheck size={10} /> Read-only itinerary</Badge>
         </div>
@@ -73,7 +83,7 @@ export default function SharePage() {
             <Badge variant="glass">{stops.length} stops</Badge>
             <Badge variant="glass">{trip.members.length} travellers</Badge>
           </div>
-          <h1 className="mt-2 text-3xl font-extrabold text-white sm:text-5xl">{trip.title}</h1>
+          <h1 className="mt-2 break-words text-3xl font-extrabold text-white sm:text-5xl">{trip.title}</h1>
           <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs font-medium text-white/85">
             <span className="inline-flex items-center gap-1"><MapPin size={12} /> {trip.destination}, {trip.country}</span>
             <span className="inline-flex items-center gap-1"><CalendarDays size={12} /> {dateRangeLabel(trip.startDate, trip.endDate)}</span>
@@ -81,7 +91,7 @@ export default function SharePage() {
           </div>
           <div className="mt-3 flex flex-wrap items-center gap-3">
             <AvatarStack names={trip.members.map((m) => m.name)} size={28} />
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
               <Button size="sm" onClick={remix}><Copy size={13} /> Remix this trip</Button>
               <Button size="sm" variant="outline" className="border-white/25 bg-white/10 text-white hover:bg-white/20" onClick={() => router.push("/plan")}>
                 Plan your own <ArrowRight size={13} />
@@ -92,8 +102,8 @@ export default function SharePage() {
       </section>
 
       <div className="mx-auto max-w-6xl px-4 sm:px-6">
-        <div className="grid gap-6 py-8 lg:grid-cols-[1fr_320px]">
-          <div className="space-y-5">
+        <div className="grid grid-cols-1 gap-6 py-8 lg:grid-cols-[minmax(0,1fr)_320px]">
+          <div className="min-w-0 space-y-5">
             <div className="flex items-center gap-2">
               <div className="text-xs font-bold uppercase tracking-[0.18em] text-accent">The plan</div>
               <div className="h-px flex-1 bg-line" />
@@ -133,7 +143,7 @@ export default function SharePage() {
             ))}
           </div>
 
-          <div className="space-y-4 lg:sticky lg:top-24 lg:self-start">
+          <div className="min-w-0 space-y-4 lg:sticky lg:top-24 lg:self-start">
             <WeatherStrip lat={trip.lat} lng={trip.lng} city={trip.destination} start={trip.startDate} end={trip.endDate} />
             <Card className="p-4">
               <div className="mb-2 text-sm font-extrabold text-fg">Trip summary</div>
@@ -153,7 +163,7 @@ export default function SharePage() {
                 ))}
               </div>
               <div className="mt-3 flex items-center gap-1.5 rounded-lg bg-emerald-500/10 px-2.5 py-2 text-[10px] font-semibold text-emerald-600 dark:text-emerald-400">
-                <Route size={11} /> {stops.length} stops · {trip.days} days · weather-checked
+                <Route size={11} /> {stops.length} stops · {trip.days} days
               </div>
             </Card>
 
@@ -181,7 +191,7 @@ export default function SharePage() {
         <footer className="flex flex-col items-center gap-2 border-t border-line py-8 text-center">
           <div className="flex items-center gap-1.5 text-xs font-bold text-fg">
             <span className="grid h-5 w-5 place-items-center rounded-md bg-accent text-accent-fg"><Sparkles size={11} /></span>
-            Planned with Voyage AI
+            Planned with Yatri
           </div>
           <p className="max-w-md text-[11px] text-muted">Weather by Open-Meteo · Maps by OpenStreetMap · Prices are indicative; confirm with providers.</p>
           <Link href="/plan" className="mt-1 inline-flex items-center gap-1 text-[11px] font-bold text-accent hover:underline">

@@ -851,6 +851,10 @@ export const SEED_TRIPS: Trip[] = [
     itinerary: [
       mkDay(1, "2025-11-18", [mkItem("fushimi-inari", "07:00", "2.5 hrs", 0), mkItem("nishiki-market", "12:00", "1.5 hrs", 1200)]),
       mkDay(2, "2025-11-19", [mkItem("arashiyama", "07:30", "1.5 hrs", 0), mkItem("kinkakuji", "15:00", "1 hr", 500)]),
+      mkDay(3, "2025-11-20", []),
+      mkDay(4, "2025-11-21", []),
+      mkDay(5, "2025-11-22", []),
+      mkDay(6, "2025-11-23", []),
     ],
   },
   {
@@ -875,6 +879,11 @@ export const SEED_TRIPS: Trip[] = [
     itinerary: [
       mkDay(1, "2025-12-27", [mkItem("palolem-beach", "10:00", "4 hrs", 0), mkItem("gunpowder", "20:00", "1.5 hrs", 1400)]),
       mkDay(2, "2025-12-28", [mkItem("fontainhas", "08:00", "2 hrs", 0), mkItem("chapora-fort", "16:30", "1 hr", 0)]),
+      mkDay(3, "2025-12-29", []),
+      mkDay(4, "2025-12-30", []),
+      mkDay(5, "2025-12-31", []),
+      mkDay(6, "2026-01-01", []),
+      mkDay(7, "2026-01-02", []),
     ],
   },
 ];

@@ -3,13 +3,9 @@
 import { motion } from "framer-motion";
 import {
   Plane,
-  Clock,
-  MapPin,
   AlertTriangle,
   Wind,
   CloudRain,
-  Sun,
-  ShieldCheck,
   Luggage,
   Sparkles,
 } from "lucide-react";
@@ -153,7 +149,7 @@ export function FlightTrackerCard({ flight, onRefresh }: Props) {
       <div className="mt-4 rounded-2xl border border-line bg-card2/50 p-4">
         <div className="flex items-center gap-1.5 text-xs font-bold text-fg mb-3">
           <Sparkles size={14} className="text-accent" />
-          <span>Weather-Aware Flight Radar</span>
+          <span>Current airport conditions</span>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
@@ -164,16 +160,16 @@ export function FlightTrackerCard({ flight, onRefresh }: Props) {
                 {flight.origin.code} ({flight.origin.city})
               </span>
               <span className="text-xs font-bold text-accent">
-                {depWeather?.temp ?? 26}°C
+                {depWeather?.temp ?? "—"}°C
               </span>
             </div>
-            <p className="text-[11px] text-muted mt-1">{depWeather?.condition ?? "Fair"}</p>
+            <p className="text-[11px] text-muted mt-1">{depWeather?.condition ?? "Weather unavailable"}</p>
             <div className="mt-2 flex items-center gap-3 text-[10px] text-muted">
               <span className="flex items-center gap-1">
-                <Wind size={11} /> {depWeather?.windSpeed ?? 12} km/h wind
+                <Wind size={11} /> {depWeather?.windSpeed ?? "—"} km/h wind
               </span>
               <span className="flex items-center gap-1">
-                <CloudRain size={11} /> {depWeather?.rainProb ?? 10}% precip
+                <CloudRain size={11} /> {depWeather?.precipitation ?? "—"} mm precipitation
               </span>
             </div>
           </div>
@@ -185,16 +181,16 @@ export function FlightTrackerCard({ flight, onRefresh }: Props) {
                 {flight.destination.code} ({flight.destination.city})
               </span>
               <span className="text-xs font-bold text-accent">
-                {arrWeather?.temp ?? 24}°C
+                {arrWeather?.temp ?? "—"}°C
               </span>
             </div>
-            <p className="text-[11px] text-muted mt-1">{arrWeather?.condition ?? "Clear"}</p>
+            <p className="text-[11px] text-muted mt-1">{arrWeather?.condition ?? "Weather unavailable"}</p>
             <div className="mt-2 flex items-center gap-3 text-[10px] text-muted">
               <span className="flex items-center gap-1">
-                <Wind size={11} /> {arrWeather?.windSpeed ?? 10} km/h wind
+                <Wind size={11} /> {arrWeather?.windSpeed ?? "—"} km/h wind
               </span>
               <span className="flex items-center gap-1">
-                <CloudRain size={11} /> {arrWeather?.rainProb ?? 5}% precip
+                <CloudRain size={11} /> {arrWeather?.precipitation ?? "—"} mm precipitation
               </span>
             </div>
           </div>
@@ -216,4 +212,3 @@ export function FlightTrackerCard({ flight, onRefresh }: Props) {
     </div>
   );
 }
-

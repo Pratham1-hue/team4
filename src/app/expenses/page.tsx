@@ -2,22 +2,18 @@
 
 import { useState, useMemo } from "react";
 import {
-  Wallet,
   Plus,
   ArrowRightLeft,
-  DollarSign,
   Receipt,
-  Users,
-  CheckCircle2,
-  Trash2,
   Send,
-  Sparkles,
-  Camera,
   Coins,
 } from "lucide-react";
 import { useApp } from "@/lib/store";
 import { Button, Input, Select, Badge, Modal } from "@/components/ui";
-import { formatINR, uid } from "@/lib/utils";
+import { useLocalList } from "@/lib/use-local-list";
+import { CURRENCIES, settle } from "@/lib/expenses";
+import { Trash2 } from "lucide-react";
+import { localDate, uid } from "@/lib/utils";
 
 interface Expense {
   id: string;
@@ -28,12 +24,6 @@ interface Expense {
   paidBy: string; // Member name
   splitWith: string[]; // Member names
   date: string;
-}
-
-interface SettlementTransfer {
-  from: string;
-  to: string;
-  amount: number;
 }
 
 const INITIAL_EXPENSES: Expense[] = [
@@ -82,8 +72,17 @@ const INITIAL_EXPENSES: Expense[] = [
 const GROUP_MEMBERS = ["Pratham", "Aarav", "Ananya", "Kabir"];
 
 export default function ExpensesPage() {
-  const { trips, toast } = useApp();
-  const [expenses, setExpenses] = useState<Expense[]>(INITIAL_EXPENSES);
+  const hydrated = useApp((s) => s.hydrated);
+  return hydrated ? <ExpenseLedger /> : null;
+}
+
+function ExpenseLedger() {
+  const { toast } = useApp();
+  const [expenses, setExpenses] = useLocalList("yatri_expenses_v1", INITIAL_EXPENSES, (e) =>
+    CURRENCIES.includes(e.currency) && GROUP_MEMBERS.includes(e.paidBy) && Number.isFinite(e.amount) &&
+    e.amount > 0 && Array.isArray(e.splitWith) && !!e.splitWith.length &&
+    new Set(e.splitWith).size === e.splitWith.length && e.splitWith.every((m) => GROUP_MEMBERS.includes(m))
+  );
   const [modalOpen, setModalOpen] = useState(false);
 
   // Form state
@@ -94,103 +93,46 @@ export default function ExpensesPage() {
   const [paidBy, setPaidBy] = useState("Pratham");
   const [splitWith, setSplitWith] = useState<string[]>(GROUP_MEMBERS);
 
-  // Total spend
-  const totalSpend = useMemo(() => {
-    return expenses.reduce((sum, e) => sum + e.amount, 0);
-  }, [expenses]);
-
-  // Net balances for each member
-  const balances = useMemo(() => {
-    const net: Record<string, number> = {};
-    GROUP_MEMBERS.forEach((m) => (net[m] = 0));
-
-    expenses.forEach((e) => {
-      // Payer gets positive credit
-      net[e.paidBy] = (net[e.paidBy] || 0) + e.amount;
-      // Split participants get negative debit
-      const perPerson = e.amount / (e.splitWith.length || 1);
-      e.splitWith.forEach((m) => {
-        net[m] = (net[m] || 0) - perPerson;
-      });
-    });
-
-    return net;
-  }, [expenses]);
-
-  // Debt Simplification Algorithm (Greedy minimum transaction resolution)
-  const settlementTransfers = useMemo(() => {
-    const debtors: { member: string; amount: number }[] = [];
-    const creditors: { member: string; amount: number }[] = [];
-
-    Object.entries(balances).forEach(([member, balance]) => {
-      const rounded = Math.round(balance);
-      if (rounded < -1) {
-        debtors.push({ member, amount: -rounded });
-      } else if (rounded > 1) {
-        creditors.push({ member, amount: rounded });
-      }
-    });
-
-    debtors.sort((a, b) => b.amount - a.amount);
-    creditors.sort((a, b) => b.amount - a.amount);
-
-    const transfers: SettlementTransfer[] = [];
-    let i = 0;
-    let j = 0;
-
-    while (i < debtors.length && j < creditors.length) {
-      const debtor = debtors[i];
-      const creditor = creditors[j];
-      const settleAmount = Math.min(debtor.amount, creditor.amount);
-
-      if (settleAmount > 0) {
-        transfers.push({
-          from: debtor.member,
-          to: creditor.member,
-          amount: settleAmount,
-        });
-      }
-
-      debtor.amount -= settleAmount;
-      creditor.amount -= settleAmount;
-
-      if (debtor.amount <= 1) i++;
-      if (creditor.amount <= 1) j++;
-    }
-
-    return transfers;
-  }, [balances]);
+  const ledger = useMemo(() => expenses.filter((e) => e.currency === currency), [expenses, currency]);
+  const { totalSpend, balances, settlementTransfers, direct } = useMemo(() => settle(ledger, GROUP_MEMBERS), [ledger]);
+  const money = new Intl.NumberFormat("en-IN", { style: "currency", currency }).format;
 
   const handleAddExpense = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!title || !amount) return;
+    if (!title.trim() || !amount || !splitWith.length) return;
 
     const num = parseFloat(amount);
-    if (isNaN(num) || num <= 0) return;
+    if (!Number.isFinite(num) || num < 0.01 || num > 1_000_000_000) return;
 
     const newExp: Expense = {
       id: uid("exp"),
-      title,
+      title: title.trim(),
       amount: num,
       currency,
       category,
       paidBy,
-      splitWith: splitWith.length ? splitWith : GROUP_MEMBERS,
-      date: new Date().toISOString().slice(0, 10),
+      splitWith,
+      date: localDate(),
     };
 
     setExpenses([newExp, ...expenses]);
-    toast("Expense added", `Logged ${title} for ${formatINR(num)}`, "success");
+    toast("Expense added", `Logged ${title} for ${money(num)}`, "success");
     setModalOpen(false);
     setTitle("");
     setAmount("");
+    setSplitWith(GROUP_MEMBERS);
   };
 
-  const handleShareSummary = () => {
-    const text = `*Yatri Expense Settlement Summary*\nTotal Spend: ${formatINR(totalSpend)}\n\nSettlement Plan:\n${settlementTransfers
-      .map((t) => `• ${t.from} pays ${t.to}: ${formatINR(t.amount)}`)
+  const handleShareSummary = async () => {
+    const text = `*Yatri Expense Settlement Summary*\nTotal Spend: ${money(totalSpend)}\n\nSettlement Plan:\n${settlementTransfers
+      .map((t) => `• ${t.from} pays ${t.to}: ${money(t.amount)}`)
       .join("\n")}`;
-    navigator.clipboard.writeText(text);
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      toast("Could not copy", "Please allow clipboard access and try again.", "error");
+      return;
+    }
     toast("Copied to clipboard", "Ready to paste in WhatsApp group!", "success");
   };
 
@@ -213,13 +155,16 @@ export default function ExpensesPage() {
                 </Badge>
               </div>
               <p className="text-xs text-muted mt-0.5">
-                Track shared costs, resolve minimal settle-up transfers, and export to WhatsApp.
+                Each currency has a separate balance and settlement summary.
               </p>
             </div>
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <Select aria-label="Ledger currency" value={currency} onChange={(e) => setCurrency(e.target.value)}>
+            {CURRENCIES.map((code) => <option key={code}>{code}</option>)}
+          </Select>
           <Button variant="outline" size="sm" onClick={handleShareSummary}>
             <Send size={14} />
             <span>Copy WhatsApp Summary</span>
@@ -236,8 +181,8 @@ export default function ExpensesPage() {
       <div className="mt-6 grid grid-cols-1 sm:grid-cols-3 gap-4">
         <div className="rounded-2xl border border-line bg-card p-5">
           <p className="text-xs font-bold uppercase tracking-wider text-muted">Total Group Spend</p>
-          <p className="mt-2 text-3xl font-black text-fg">{formatINR(totalSpend)}</p>
-          <p className="mt-1 text-xs text-muted">{expenses.length} expenses logged</p>
+          <p className="mt-2 text-3xl font-black text-fg">{money(totalSpend)}</p>
+          <p className="mt-1 text-xs text-muted">{ledger.length} expenses logged</p>
         </div>
 
         <div className="rounded-2xl border border-line bg-card p-5">
@@ -248,7 +193,7 @@ export default function ExpensesPage() {
             }`}
           >
             {balances["Pratham"] >= 0 ? "+" : ""}
-            {formatINR(balances["Pratham"] || 0)}
+            {money(balances["Pratham"] || 0)}
           </p>
           <p className="mt-1 text-xs text-muted">
             {balances["Pratham"] >= 0 ? "You will receive overall" : "You owe to the group"}
@@ -258,7 +203,7 @@ export default function ExpensesPage() {
         <div className="rounded-2xl border border-line bg-card p-5">
           <p className="text-xs font-bold uppercase tracking-wider text-muted">Optimal Transfers</p>
           <p className="mt-2 text-3xl font-black text-accent">{settlementTransfers.length}</p>
-          <p className="mt-1 text-xs text-muted">Simplified from {expenses.length * 3} direct debts</p>
+          <p className="mt-1 text-xs text-muted">Simplified from {direct} direct debts</p>
         </div>
       </div>
 
@@ -279,6 +224,7 @@ export default function ExpensesPage() {
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+          {!settlementTransfers.length && <p className="text-sm text-muted">All settled in {currency}.</p>}
           {settlementTransfers.map((transfer, idx) => (
             <div
               key={idx}
@@ -296,7 +242,7 @@ export default function ExpensesPage() {
                 </div>
               </div>
               <span className="text-sm font-extrabold text-accent">
-                {formatINR(transfer.amount)}
+                {money(transfer.amount)}
               </span>
             </div>
           ))}
@@ -307,7 +253,7 @@ export default function ExpensesPage() {
       <div className="mt-6 rounded-3xl border border-line bg-card p-6 shadow-sm">
         <h2 className="text-sm font-bold text-fg mb-4">Recent Expenses</h2>
         <div className="space-y-2.5">
-          {expenses.map((exp) => (
+          {ledger.map((exp) => (
             <div
               key={exp.id}
               className="flex items-center justify-between rounded-2xl border border-line/70 bg-card p-3.5 hover:border-accent/40 transition-colors text-xs"
@@ -327,9 +273,13 @@ export default function ExpensesPage() {
 
               <div className="text-right">
                 <span className="font-extrabold text-sm text-fg">
-                  {formatINR(exp.amount)}
+                  {money(exp.amount)}
                 </span>
                 <p className="text-[10px] text-muted">{exp.date}</p>
+                <button type="button" aria-label={`Delete ${exp.title}`} className="p-1 text-muted hover:text-danger"
+                  onClick={() => {
+                    if (window.confirm(`Delete ${exp.title}?`)) setExpenses(expenses.filter((e) => e.id !== exp.id));
+                  }}><Trash2 size={14} /></button>
               </div>
             </div>
           ))}
@@ -354,10 +304,10 @@ export default function ExpensesPage() {
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="text-[11px] font-bold uppercase tracking-wider text-muted mb-1 block">
-                Amount (₹) *
+                Amount ({currency}) *
               </label>
               <Input
-                type="number"
+                type="number" min="0.01" max="1000000000" step="0.01"
                 value={amount}
                 onChange={(e) => setAmount(e.target.value)}
                 placeholder="0"
@@ -400,7 +350,14 @@ export default function ExpensesPage() {
               <label className="text-[11px] font-bold uppercase tracking-wider text-muted mb-1 block">
                 Split With
               </label>
-              <p className="text-xs text-muted pt-2">All 4 Members (Equal Split)</p>
+              {GROUP_MEMBERS.map((member) => (
+                <label key={member} className="flex gap-2 py-1 text-xs">
+                  <input type="checkbox" checked={splitWith.includes(member)}
+                    onChange={() => setSplitWith((current) => current.includes(member)
+                      ? current.filter((m) => m !== member) : [...current, member])} />
+                  {member}
+                </label>
+              ))}
             </div>
           </div>
 
@@ -408,7 +365,7 @@ export default function ExpensesPage() {
             <Button type="button" variant="outline" size="sm" onClick={() => setModalOpen(false)}>
               Cancel
             </Button>
-            <Button type="submit" size="sm">
+            <Button type="submit" size="sm" disabled={!splitWith.length || !title.trim()}>
               Save Expense
             </Button>
           </div>
@@ -417,4 +374,3 @@ export default function ExpensesPage() {
     </div>
   );
 }
-

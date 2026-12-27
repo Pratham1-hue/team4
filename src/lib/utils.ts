@@ -82,9 +82,9 @@ export function computeCost(
   travellers: number,
   options: { city?: string; pace?: string; budget?: number } = {}
 ): CostBreakdown {
-  const city = (options.city || places[0]?.city || "jaipur").toLowerCase();
-  const tier = CITY_TIER[city] ?? 1.2;
-  const nights = Math.max(1, days - 1);
+  const city = (options.city || places[0]?.city || "jaipur").split(",")[0].trim().toLowerCase();
+  const tier = Object.hasOwn(CITY_TIER, city) ? CITY_TIER[city] : 1.2;
+  const nights = Math.max(0, days - 1);
   const rooms = Math.max(1, Math.ceil(travellers / 2));
 
   const stays = Math.round(2600 * tier * nights * rooms);
@@ -100,7 +100,7 @@ export function computeCost(
   const lines = [
     { label: "Stays", value: stays, note: `${nights} nights · ${rooms} room${rooms > 1 ? "s" : ""}`, confidence: "estimated" as const, color: "#0f9d8f" },
     { label: "Food", value: food, note: `${mealsPerDay} meals/day · ${travellers} pax`, confidence: "estimated" as const, color: "#f59e0b" },
-    { label: "Activities", value: activities, note: `${places.length} experiences`, confidence: "confirmed" as const, color: "#6366f1" },
+    { label: "Activities", value: activities, note: `${places.filter((p) => p.category !== "Stay").length} experiences`, confidence: "estimated" as const, color: "#6366f1" },
     { label: "Local transport", value: transport, note: "Cabs, metro & transfers", confidence: "rough" as const, color: "#0ea5e9" },
     { label: "Buffer", value: buffer, note: "10% safety margin", confidence: "rough" as const, color: "#94a3b8" },
   ];
@@ -108,34 +108,50 @@ export function computeCost(
   return { stays, food, activities, transport, buffer, total, perPerson: Math.round(total / Math.max(1, travellers)), confidence: "estimated", lines };
 }
 
+export function extraCost(trip: Trip, picks: Place[], next: Place, groupLimit?: number | null) {
+  const cost = computeCost([...picks, next], trip.days, trip.members.length, {
+    city: trip.destination, pace: trip.pace,
+  });
+  return Math.max(0, cost.total - Math.min(trip.budget, groupLimit ?? trip.budget));
+}
+
+export function isDate(value: string) {
+  return /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(value))
+    && new Date(value).toISOString().slice(0, 10) === value;
+}
+
+export function addDays(date: string, days: number) {
+  return new Date(Date.parse(date) + days * 86400000).toISOString().slice(0, 10);
+}
+
+export function localDate(now = new Date()) {
+  return new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+}
+
 export function buildItinerary(places: Place[], days: number, startDate?: string): ItineraryDay[] {
-  const shuffled = [...places];
-  const perDay = Math.max(1, Math.min(4, Math.ceil(shuffled.length / Math.max(1, days))));
-  const times = ["09:00", "12:30", "15:30", "18:30", "20:30"];
-  const daysArr: ItineraryDay[] = [];
+  const times = ["09:00", "12:30", "15:30", "18:30"];
   let idx = 0;
-  for (let d = 1; d <= days; d++) {
-    const take = Math.min(perDay, shuffled.length - idx);
-    const items = shuffled.slice(idx, idx + Math.max(0, take)).map((p, i) => ({
-      id: `${p.id}-d${d}-${i}`,
+  return Array.from({ length: days }, (_, d) => {
+    const take = Math.ceil((places.length - idx) / (days - d));
+    const items = places.slice(idx, idx + take).map((p, i) => ({
+      id: `${p.id}-d${d + 1}-${i}`,
       placeId: p.id,
-      time: times[i] ?? "20:00",
+      time: take <= times.length ? times[i] : `${String(8 + Math.floor(i * 14 / take)).padStart(2, "0")}:00`,
       duration: p.duration,
       cost: p.price,
     }));
-    idx += Math.max(0, take);
-    const date = startDate
-      ? new Date(new Date(startDate + "T12:00:00").getTime() + (d - 1) * 86400000).toISOString().slice(0, 10)
-      : "";
-    daysArr.push({ day: d, date, items });
-  }
-  return daysArr;
+    idx += take;
+    return { day: d + 1, date: startDate ? addDays(startDate, d) : "", items };
+  });
 }
 
 export const tripTotal = (trip: Trip) =>
   trip.itinerary.reduce((s, d) => s + d.items.reduce((x, i) => x + i.cost, 0), 0);
 
-export function downloadICS(trip: Trip) {
+const calendarText = (value: string) => value.replace(/\\/g, "\\\\").replace(/\r\n?|\n/g, "\\n").replace(/[,;]/g, "\\$&");
+const calendarDate = (ms: number) => new Date(ms).toISOString().slice(0, 19).replace(/[-:]/g, "");
+
+export function tripCalendar(trip: Trip) {
   const lines = [
     "BEGIN:VCALENDAR",
     "VERSION:2.0",
@@ -144,24 +160,30 @@ export function downloadICS(trip: Trip) {
   ];
   trip.itinerary.forEach((day) => {
     day.items.forEach((item) => {
-      const date = day.date || trip.startDate;
-      const start = `${date.replace(/-/g, "")}T${item.time.replace(":", "")}00`;
-      const [h, m] = item.time.split(":").map(Number);
-      const endH = String(Math.min(23, h + 2)).padStart(2, "0");
-      const end = `${date.replace(/-/g, "")}T${endH}${String(m).padStart(2, "0")}00`;
+      const date = day.date || addDays(trip.startDate, day.day - 1);
+      const startMs = Date.parse(`${date}T${item.time}:00Z`);
+      const duration = item.duration.match(/([\d.]+)\s*(min|h)/i);
+      const minutes = duration ? Number(duration[1]) * (duration[2].toLowerCase() === "h" ? 60 : 1) : 120;
+      const start = calendarDate(startMs);
+      const end = calendarDate(startMs + minutes * 60000);
       lines.push(
         "BEGIN:VEVENT",
         `UID:${trip.id}-${day.day}-${item.id}@yatri.app`,
+        `DTSTAMP:${calendarDate(Date.now())}Z`,
         `DTSTART:${start}`,
         `DTEND:${end}`,
-        `SUMMARY:${trip.title} — stop ${day.day}`,
-        `DESCRIPTION:${trip.destination} · stop ${item.placeId}`,
+        `SUMMARY:${calendarText(trip.title)} — stop ${day.day}`,
+        `DESCRIPTION:${calendarText(trip.destination)} · stop ${item.placeId}`,
         "END:VEVENT"
       );
     });
   });
   lines.push("END:VCALENDAR");
-  const blob = new Blob([lines.join("\r\n")], { type: "text/calendar;charset=utf-8" });
+  return lines.join("\r\n") + "\r\n";
+}
+
+export function downloadICS(trip: Trip) {
+  const blob = new Blob([tripCalendar(trip)], { type: "text/calendar;charset=utf-8" });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;

@@ -1,17 +1,14 @@
 "use client";
 
-import { useState, useMemo } from "react";
+import { addDays, uid } from "@/lib/utils";
+import type { Trip, WeatherResponse } from "@/lib/types";
+import { useLocalList } from "@/lib/use-local-list";
+import { useEffect, useState, useMemo } from "react";
 import {
   Luggage,
-  CheckCircle2,
-  CloudRain,
-  Sun,
-  Wind,
   Plus,
   Trash2,
   Sparkles,
-  Shield,
-  Layers,
   Scale,
 } from "lucide-react";
 import { useApp } from "@/lib/store";
@@ -23,26 +20,66 @@ interface PackingItem {
   category: "Clothing" | "Documents" | "Electronics" | "Toiletries" | "Weather-Specific";
   weightGrams: number;
   checked: boolean;
-  whyWeather?: string;
 }
 
 const INITIAL_PACKING_ITEMS: PackingItem[] = [
-  { id: "p1", name: "Original Passport & Visa Printouts", category: "Documents", weightGrams: 100, checked: true },
-  { id: "p2", name: "Boarding Passes cached in Travel Vault", category: "Documents", weightGrams: 0, checked: true },
-  { id: "p3", name: "Compact Windproof Umbrella", category: "Weather-Specific", weightGrams: 280, checked: false, whyWeather: "High rain probability on Day 2" },
-  { id: "p4", name: "Breathable Linen Shirts (x3)", category: "Clothing", weightGrams: 600, checked: true },
-  { id: "p5", name: "Light Evening Cardigan / Jacket", category: "Weather-Specific", weightGrams: 450, checked: false, whyWeather: "Evening temperatures dip to 16°C" },
-  { id: "p6", name: "Comfortable Walking Shoes", category: "Clothing", weightGrams: 750, checked: true },
+  { id: "p1", name: "Original Passport & Visa Printouts", category: "Documents", weightGrams: 100, checked: false },
+  { id: "p2", name: "Boarding Passes cached in Travel Vault", category: "Documents", weightGrams: 0, checked: false },
+  { id: "p3", name: "Compact Windproof Umbrella", category: "Weather-Specific", weightGrams: 280, checked: false },
+  { id: "p4", name: "Breathable Linen Shirts (x3)", category: "Clothing", weightGrams: 600, checked: false },
+  { id: "p5", name: "Light Evening Cardigan / Jacket", category: "Weather-Specific", weightGrams: 450, checked: false },
+  { id: "p6", name: "Comfortable Walking Shoes", category: "Clothing", weightGrams: 750, checked: false },
   { id: "p7", name: "Modest Outfit for Temple Visits", category: "Clothing", weightGrams: 300, checked: false },
-  { id: "p8", name: "Sunscreen SPF 50+ & UV Sunglasses", category: "Weather-Specific", weightGrams: 150, checked: true, whyWeather: "UV Index reaches 8 at midday" },
+  { id: "p8", name: "Sunscreen SPF 50+ & UV Sunglasses", category: "Weather-Specific", weightGrams: 150, checked: false },
   { id: "p9", name: "20,000 mAh Fast-Charge Power Bank", category: "Electronics", weightGrams: 380, checked: false },
-  { id: "p10", name: "Universal Travel Adapter & Cables", category: "Electronics", weightGrams: 200, checked: true },
-  { id: "p11", name: "First-Aid & Travel Medication Pouch", category: "Toiletries", weightGrams: 220, checked: true },
+  { id: "p10", name: "Universal Travel Adapter & Cables", category: "Electronics", weightGrams: 200, checked: false },
+  { id: "p11", name: "First-Aid & Travel Medication Pouch", category: "Toiletries", weightGrams: 220, checked: false },
 ];
 
 export default function PackingPage() {
-  const { trips, toast } = useApp();
-  const [items, setItems] = useState<PackingItem[]>(INITIAL_PACKING_ITEMS);
+  const { trips, hydrated } = useApp();
+  const [tripId, setTripId] = useState("");
+  const trip = trips.find((t) => t.id === tripId) ?? trips[0];
+  if (!hydrated) return null;
+  return (
+    <>
+      <div className="mx-auto max-w-7xl px-4 pt-6 sm:px-6 lg:px-8">
+        <Select aria-label="Packing list trip" value={trip?.id ?? ""} onChange={(e) => setTripId(e.target.value)}>
+          {trips.map((t) => <option key={t.id} value={t.id}>{t.title}</option>)}
+        </Select>
+      </div>
+      <Checklist key={trip?.id} trip={trip} />
+    </>
+  );
+}
+
+function Checklist({ trip }: { trip?: Trip }) {
+  const toast = useApp((s) => s.toast);
+  const [items, setItems] = useLocalList(`yatri_packing_${trip?.id ?? "personal"}`, INITIAL_PACKING_ITEMS,
+    (item) => typeof item.name === "string" && Number.isSafeInteger(item.weightGrams) && item.weightGrams >= 0);
+  const [weather, setWeather] = useState<WeatherResponse | null>();
+  useEffect(() => {
+    if (!trip) return;
+    const ctrl = new AbortController();
+    const params = new URLSearchParams({
+      lat: String(trip.lat), lng: String(trip.lng), name: trip.destination,
+      start: trip.startDate, end: addDays(trip.startDate, Math.min(trip.days, 7) - 1),
+    });
+    fetch(`/api/weather?${params}`, { signal: ctrl.signal })
+      .then((res) => res.ok ? res.json() : null)
+      .then((data) => { if (!ctrl.signal.aborted) setWeather(data?.daily?.length ? data : null); })
+      .catch(() => { if (!ctrl.signal.aborted) setWeather(null); });
+    return () => ctrl.abort();
+  }, [trip]);
+  const recommendations: Record<string, string> = {};
+  if (weather) {
+    const rain = weather.daily.find((day) => day.rain > 0);
+    const low = Math.min(...weather.daily.map((day) => day.tMin));
+    const high = Math.max(...weather.daily.map((day) => day.tMax));
+    if (rain) recommendations.p3 = `${rain.rain} mm precipitation on ${rain.date}`;
+    if (low <= 18) recommendations.p5 = `Lows of ${low}°C`;
+    if (high >= 25) recommendations.p8 = `Highs of ${high}°C`;
+  }
   const [selectedCategory, setSelectedCategory] = useState<string>("all");
   const [modalOpen, setModalOpen] = useState(false);
   const [newItemName, setNewItemName] = useState("");
@@ -60,7 +97,7 @@ export default function PackingPage() {
 
   const totalWeightKg = useMemo(() => {
     const grams = items.reduce((sum, i) => (i.checked ? sum + i.weightGrams : sum), 0);
-    return (grams / 1000).toFixed(1);
+    return grams / 1000;
   }, [items]);
 
   const toggleItem = (id: string) => {
@@ -73,17 +110,18 @@ export default function PackingPage() {
 
   const handleAddItem = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newItemName) return;
+    if (!newItemName.trim() || !newItemWeight || !Number.isSafeInteger(Number(newItemWeight)) || Number(newItemWeight) < 0) return;
 
     const newItem: PackingItem = {
-      id: "p_" + Date.now(),
+      id: uid("packing"),
       name: newItemName,
       category: newItemCategory,
-      weightGrams: parseInt(newItemWeight) || 200,
+      weightGrams: Number(newItemWeight),
       checked: false,
     };
 
     setItems([...items, newItem]);
+    setSelectedCategory("all");
     toast("Item added", `Added ${newItemName} to packing list`, "success");
     setModalOpen(false);
     setNewItemName("");
@@ -108,7 +146,7 @@ export default function PackingPage() {
                   Weather-Smart Packing Assistant
                 </h1>
                 <Badge variant="green" className="text-[10px]">
-                  Forecast Synced
+                  {weather ? weather.source === "forecast" ? "Forecast synced" : "Historical weather" : "Checklist"}
                 </Badge>
               </div>
               <p className="text-xs text-muted mt-0.5">
@@ -152,21 +190,24 @@ export default function PackingPage() {
             <Scale size={14} className="text-accent" />
           </div>
           <p className="mt-2 text-2xl font-black text-fg">{totalWeightKg} kg</p>
-          <p className="mt-1 text-xs text-muted">Inside standard 7kg cabin carry-on limit</p>
+          <p role="status" className={totalWeightKg > 7 ? "mt-1 text-xs text-danger" : "mt-1 text-xs text-muted"}>
+            {totalWeightKg > 7 ? `${Math.round(totalWeightKg * 1000) - 7000} g over` : "Within"} the 7 kg target
+          </p>
         </div>
 
         {/* Weather Intelligence Hint */}
         <div className="rounded-2xl border border-accent/30 bg-accent-soft/30 p-5">
           <div className="flex items-center gap-2 text-xs font-bold text-accent">
             <Sparkles size={14} />
-            <span>Weather Insights Active</span>
+            <span>{trip?.destination ?? "Weather insights"}</span>
           </div>
           <p className="mt-1 text-xs text-fg font-medium">
-            Forecast shows 26°C with 40% evening showers and high UV index.
+            {weather ? `${weather.daily.length} days · ${Math.min(...weather.daily.map((d) => d.tMin))}–${Math.max(...weather.daily.map((d) => d.tMax))}°C`
+              : weather === undefined && trip ? "Checking weather…" : "Weather unavailable. Use the standard checklist."}
           </p>
-          <p className="mt-1 text-[11px] text-muted">
-            3 items automatically recommended based on real forecast data.
-          </p>
+          {weather && <p className="mt-1 text-[11px] text-muted">
+            {items.filter((item) => recommendations[item.id]).length} suggestions highlighted
+          </p>}
         </div>
       </div>
 
@@ -205,16 +246,18 @@ export default function PackingPage() {
               <input
                 type="checkbox"
                 checked={item.checked}
-                onChange={() => {}}
+                aria-label={item.name}
+                onClick={(e) => e.stopPropagation()}
+                onChange={() => toggleItem(item.id)}
                 className="h-4 w-4 rounded border-line text-accent focus:ring-accent"
               />
               <div>
                 <p className={`text-xs font-bold ${item.checked ? "line-through opacity-70" : ""}`}>
                   {item.name}
                 </p>
-                {item.whyWeather && (
+                {recommendations[item.id] && (
                   <p className="text-[10px] text-accent font-medium flex items-center gap-1 mt-0.5">
-                    <Sparkles size={10} /> {item.whyWeather}
+                    <Sparkles size={10} /> {recommendations[item.id]}
                   </p>
                 )}
               </div>
@@ -227,6 +270,7 @@ export default function PackingPage() {
               </Badge>
               <button
                 type="button"
+                aria-label={`Delete ${item.name}`}
                 onClick={(e) => {
                   e.stopPropagation();
                   deleteItem(item.id);
@@ -277,7 +321,7 @@ export default function PackingPage() {
                 Approx Weight (g)
               </label>
               <Input
-                type="number"
+                type="number" min="0" step="1" required
                 value={newItemWeight}
                 onChange={(e) => setNewItemWeight(e.target.value)}
               />
@@ -297,4 +341,3 @@ export default function PackingPage() {
     </div>
   );
 }
-

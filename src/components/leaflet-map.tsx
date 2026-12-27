@@ -85,7 +85,7 @@ export default function LeafletMap({
           />
         )}
         {places.map((p, i) => (
-          <Marker key={p.id} position={[p.lat, p.lng]} icon={pinIcon(p.index ?? i + 1, p.color ?? "#0f9d8f")}>
+          <Marker key={`${p.id}-${i}`} position={[p.lat, p.lng]} icon={pinIcon(p.index ?? i + 1, p.color ?? "#0f9d8f")}>
             <Popup>
               <div style={{ fontFamily: "system-ui", minWidth: 150 }}>
                 <div style={{ fontWeight: 700, fontSize: 13, marginBottom: 2 }}>{p.name}</div>

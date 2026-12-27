@@ -75,7 +75,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     ...NAV.map((n) => ({ label: n.label, href: n.href, sub: "Navigate", icon: <n.icon size={15} /> })),
     { label: "New trip", href: "/plan", sub: "Start planning with AI", icon: <Plus size={15} /> },
     { label: "Travel Vault", href: "/vault", sub: "Secure passports, tickets & PIN lock", icon: <Shield size={15} /> },
-    { label: "Flight & Train Tracker", href: "/flights", sub: "Live status & weather radar", icon: <Plane size={15} /> },
+    { label: "Flight & Train Tracker", href: "/flights", sub: "Sample routes & airport weather", icon: <Plane size={15} /> },
     { label: "Group Expenses & Split", href: "/expenses", sub: "Split bills & optimal settlements", icon: <Coins size={15} /> },
     { label: "Weather-Smart Packing", href: "/packing", sub: "Checklist tuned to forecast", icon: <Luggage size={15} /> },
     { label: "Emergency & Safety Hub", href: "/safety", sub: "Offline numbers & paramedic card", icon: <ShieldAlert size={15} /> },

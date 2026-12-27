@@ -25,14 +25,14 @@ export interface AirportInfo {
     temp: number;
     condition: string;
     windSpeed: number;
-    visibility: number;
-    rainProb: number;
+    precipitation: number;
     alertMessage?: string;
     riskLevel: "normal" | "advisory" | "severe";
   };
 }
 
 export interface FlightInfo {
+  source: "simulated";
   id: string;
   flightNumber: string;
   airline: string;
@@ -65,6 +65,7 @@ export interface TrainStation {
 }
 
 export interface TrainInfo {
+  source: "simulated";
   id: string;
   trainNumber: string;
   trainName: string;
@@ -98,4 +99,3 @@ export interface TrainInfo {
     alert?: string;
   };
 }
-

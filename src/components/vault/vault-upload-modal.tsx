@@ -6,16 +6,10 @@ import {
   Camera,
   FileText,
   Shield,
-  Calendar,
   Lock,
-  X,
-  Check,
-  AlertCircle,
-  Eye,
-  Sparkles,
 } from "lucide-react";
 import { Modal, Button, Input, Select, Badge } from "@/components/ui";
-import { useVault } from "@/lib/vault/store";
+import { FILE_TYPES, useVault } from "@/lib/vault/store";
 import { useApp } from "@/lib/store";
 import type { VaultCategory } from "@/lib/vault/types";
 
@@ -34,58 +28,29 @@ export function VaultUploadModal({ open, onClose, defaultTripId }: Props) {
   const [tripId, setTripId] = useState(defaultTripId || "");
   const [documentNumber, setDocumentNumber] = useState("");
   const [expiryDate, setExpiryDate] = useState("");
-  const [isOffline, setIsOffline] = useState(true);
   const [notes, setNotes] = useState("");
-  const [fileType, setFileType] = useState<"pdf" | "image" | "document">("pdf");
-  const [fileName, setFileName] = useState("");
-  const [fileSize, setFileSize] = useState(0);
-  const [previewThumbnail, setPreviewThumbnail] = useState<string>("");
-  const [isScanning, setIsScanning] = useState(false);
+  const [file, setFile] = useState<File | null>(null);
   const [loading, setLoading] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  const cameraRef = useRef<HTMLInputElement>(null);
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
-    setFileName(file.name);
-    setFileSize(file.size);
-    setName(file.name.replace(/\.[^/.]+$/, ""));
-
-    const isImg = file.type.startsWith("image/");
-    setFileType(isImg ? "image" : "pdf");
-
-    if (isImg) {
-      const reader = new FileReader();
-      reader.onload = (ev) => {
-        setPreviewThumbnail(ev.target?.result as string);
-      };
-      reader.readAsDataURL(file);
-    } else {
-      setPreviewThumbnail("");
+    const selected = e.target.files?.[0];
+    if (!selected) return;
+    e.target.value = "";
+    if (!selected.size || !FILE_TYPES.includes(selected.type)) {
+      setFile(null);
+      toast("Unsupported file", "Choose a non-empty PDF, PNG, JPEG or WebP file.", "error");
+      return;
     }
-  };
-
-  const handleSimulateCameraScan = () => {
-    setIsScanning(true);
-    setTimeout(() => {
-      setIsScanning(false);
-      setName("Scanned Boarding Pass (Indigo)");
-      setCategory("tickets");
-      setFileType("image");
-      setDocumentNumber("PNR-6E8821");
-      setExpiryDate(new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10));
-      setFileName("camera-scan-pass.jpg");
-      setFileSize(1024 * 512);
-      setPreviewThumbnail("https://images.unsplash.com/photo-1436491865332-7a61a109cc05?w=600&auto=format&fit=crop&q=80");
-      toast("Document scanned", "Extracted flight ticket details and expiry date", "success");
-    }, 1200);
+    setFile(selected);
+    setName(selected.name.replace(/\.[^/.]+$/, ""));
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name) return;
+    if (!name.trim() || !file || loading) return;
 
     setLoading(true);
     try {
@@ -95,28 +60,15 @@ export function VaultUploadModal({ open, onClose, defaultTripId }: Props) {
         category,
         tripId: tripId || undefined,
         tripName: selectedTrip?.title,
-        fileType,
-        fileSize: fileSize || 1024 * 400,
-        encryptedData: "CIPHER_" + Math.random().toString(36),
-        iv: "IV_" + Math.random().toString(36),
-        salt: "SALT_" + Math.random().toString(36),
-        mimeType: fileType === "image" ? "image/jpeg" : "application/pdf",
-        previewThumbnail: previewThumbnail || undefined,
         expiryDate: expiryDate || undefined,
-        isOffline,
         documentNumber: documentNumber || undefined,
         notes: notes || undefined,
-      });
+      }, file);
 
       toast("Document encrypted & stored", `Added ${name} to your Travel Vault`, "success");
       onClose();
-      // Reset form
-      setName("");
-      setDocumentNumber("");
-      setExpiryDate("");
-      setNotes("");
-      setFileName("");
-      setPreviewThumbnail("");
+    } catch {
+      toast("Document was not saved", "Check device storage and reopen your vault before trying again.", "error");
     } finally {
       setLoading(false);
     }
@@ -150,8 +102,7 @@ export function VaultUploadModal({ open, onClose, defaultTripId }: Props) {
 
           <button
             type="button"
-            onClick={handleSimulateCameraScan}
-            disabled={isScanning}
+            onClick={() => cameraRef.current?.click()}
             className="flex flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-accent/40 bg-accent-soft/20 p-5 transition-all text-center hover:bg-accent-soft/40 group"
           >
             <div className="grid h-11 w-11 place-items-center rounded-xl bg-accent text-accent-fg group-hover:scale-105 transition-all shadow-md">
@@ -159,20 +110,21 @@ export function VaultUploadModal({ open, onClose, defaultTripId }: Props) {
             </div>
             <div>
               <p className="text-xs font-bold text-accent">
-                {isScanning ? "Scanning document..." : "Camera Scan & OCR"}
+                Take a photo
               </p>
-              <p className="text-[11px] text-muted">Auto-detect details</p>
+              <p className="text-[11px] text-muted">Use your device camera</p>
             </div>
           </button>
         </div>
 
-        {fileName && (
+        <input ref={cameraRef} type="file" accept="image/*" capture="environment" className="hidden" onChange={handleFileChange} />
+        {file && (
           <div className="flex items-center justify-between rounded-xl border border-line bg-card2 px-3 py-2 text-xs">
             <div className="flex items-center gap-2 truncate">
               <FileText size={16} className="text-accent shrink-0" />
-              <span className="font-medium text-fg truncate">{fileName}</span>
+              <span className="font-medium text-fg truncate">{file.name}</span>
               <span className="text-muted text-[11px]">
-                ({Math.round(fileSize / 1024)} KB)
+                ({Math.ceil(file.size / 1024)} KB)
               </span>
             </div>
             <Badge variant="green" className="text-[10px]">
@@ -251,20 +203,7 @@ export function VaultUploadModal({ open, onClose, defaultTripId }: Props) {
             />
           </div>
 
-          <div className="flex flex-col justify-end">
-            <label className="flex items-center gap-2.5 rounded-xl border border-line bg-card2/60 p-2.5 cursor-pointer hover:bg-card2 transition-colors">
-              <input
-                type="checkbox"
-                checked={isOffline}
-                onChange={(e) => setIsOffline(e.target.checked)}
-                className="h-4 w-4 rounded border-line text-accent focus:ring-accent"
-              />
-              <div>
-                <p className="text-xs font-semibold text-fg">Make Available Offline</p>
-                <p className="text-[10px] text-muted">Keep encrypted copy on this device</p>
-              </div>
-            </label>
-          </div>
+          <p className="text-xs text-muted self-center">Saved in this browser only. Keep a separate backup of your originals.</p>
         </div>
 
         <div>
@@ -291,7 +230,7 @@ export function VaultUploadModal({ open, onClose, defaultTripId }: Props) {
           <Button type="button" variant="outline" size="sm" onClick={onClose}>
             Cancel
           </Button>
-          <Button type="submit" size="sm" disabled={loading || !name}>
+          <Button type="submit" size="sm" disabled={loading || !name.trim() || !file}>
             {loading ? "Encrypting..." : "Save to Vault"}
           </Button>
         </div>
@@ -299,4 +238,3 @@ export function VaultUploadModal({ open, onClose, defaultTripId }: Props) {
     </Modal>
   );
 }
-

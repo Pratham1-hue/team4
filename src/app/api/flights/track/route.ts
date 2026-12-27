@@ -1,3 +1,4 @@
+import { isDate, weatherLabel } from "@/lib/utils";
 import { NextResponse } from "next/server";
 import type { FlightInfo, FlightStatus, AirportInfo } from "@/lib/flights/types";
 
@@ -21,14 +22,15 @@ async function fetchAirportWeather(lat: number, lng: number) {
     try {
       const wRes = await fetch(
         `https://api.weatherapi.com/v1/current.json?key=${weatherApiKey}&q=${lat},${lng}`,
-        { next: { revalidate: 300 } }
+        { signal: AbortSignal.timeout(4500), next: { revalidate: 300 } }
       );
       if (wRes.ok) {
         const wData = await wRes.json();
         const cur = wData.current || {};
-        const wind = Math.round(cur.wind_kph ?? 12);
-        const temp = Math.round(cur.temp_c ?? 25);
-        const condition = cur.condition?.text ?? "Clear";
+        if (![cur.wind_kph, cur.temp_c, cur.precip_mm].every(Number.isFinite)) throw new Error("Missing observations");
+        const wind = Math.round(cur.wind_kph);
+        const temp = Math.round(cur.temp_c);
+        const condition = cur.condition?.text ?? "Unknown";
         const precip = cur.precip_mm ?? 0;
 
         let alertMessage: string | undefined = undefined;
@@ -46,8 +48,7 @@ async function fetchAirportWeather(lat: number, lng: number) {
           temp,
           condition,
           windSpeed: wind,
-          visibility: cur.vis_km ?? 10,
-          rainProb: precip > 0 ? 80 : 10,
+          precipitation: precip,
           alertMessage,
           riskLevel,
         };
@@ -61,18 +62,19 @@ async function fetchAirportWeather(lat: number, lng: number) {
   try {
     const res = await fetch(
       `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lng}&current=temperature_2m,relative_humidity_2m,precipitation,weather_code,wind_speed_10m&timezone=auto`,
-      { next: { revalidate: 300 } }
+      { signal: AbortSignal.timeout(4500), next: { revalidate: 300 } }
     );
     if (!res.ok) return null;
     const data = await res.json();
     const cur = data.current || {};
 
-    const temp = Math.round(cur.temperature_2m ?? 26);
+    if (![cur.temperature_2m, cur.wind_speed_10m, cur.precipitation, cur.weather_code].every(Number.isFinite)) return null;
+    const temp = Math.round(cur.temperature_2m);
     const wind = Math.round(cur.wind_speed_10m ?? 12);
     const rain = cur.precipitation ?? 0;
     const code = cur.weather_code ?? 0;
 
-    let condition = "Clear skies";
+    let condition = weatherLabel(code);
     let alertMessage: string | undefined = undefined;
     let riskLevel: "normal" | "advisory" | "severe" = "normal";
 
@@ -94,33 +96,25 @@ async function fetchAirportWeather(lat: number, lng: number) {
       temp,
       condition,
       windSpeed: wind,
-      visibility: 10,
-      rainProb: rain > 0 ? 80 : 10,
+      precipitation: rain,
       alertMessage,
       riskLevel,
     };
   } catch {
-    return {
-      temp: 28,
-      condition: "Clear",
-      windSpeed: 14,
-      visibility: 10,
-      rainProb: 0,
-      riskLevel: "normal" as const,
-    };
+    return null;
   }
 }
 
 export async function GET(req: Request) {
   const { searchParams } = new URL(req.url);
-  const flightQuery = (searchParams.get("flight") || "6E 204").toUpperCase().replace(/\s+/g, "");
-  const dateQuery = searchParams.get("date") || new Date().toISOString().slice(0, 10);
+  const flightQuery = (searchParams.get("flight") ?? "").toUpperCase().replace(/[\s-]+/g, "");
+  const dateQuery = searchParams.get("date") ?? new Date().toISOString().slice(0, 10);
 
-  // Check Duffel Access Token
-  const duffelToken = process.env.DUFFEL_ACCESS_TOKEN || process.env.DUFFEL_API_KEY;
-  if (duffelToken) {
-    // Duffel active token integration
-    console.log(`[Duffel API] Verified token present: ${duffelToken.slice(0, 15)}...`);
+  if (!isDate(dateQuery) || !/^[A-Z0-9]{2}\d{1,4}$/.test(flightQuery)) {
+    return NextResponse.json({ error: "Invalid flight or date" }, { status: 400 });
+  }
+  if (!["6E204", "AI102", "BA142", "EK501"].includes(flightQuery)) {
+    return NextResponse.json({ error: "No simulated route for this flight" }, { status: 404 });
   }
 
   // Determine origin & destination based on common flight prefixes or realistic routing
@@ -132,14 +126,14 @@ export async function GET(req: Request) {
   let delayMinutes = 0;
   let progress = 65;
 
-  if (flightQuery.startsWith("AI") || flightQuery.includes("101") || flightQuery.includes("102")) {
+  if (flightQuery.startsWith("AI")) {
     originCode = "DEL";
     destCode = "BOM";
     airline = "Air India";
     airlineCode = "AI";
     status = "boarding";
     progress = 15;
-  } else if (flightQuery.startsWith("BA") || flightQuery.includes("142")) {
+  } else if (flightQuery.startsWith("BA")) {
     originCode = "DEL";
     destCode = "LHR";
     airline = "British Airways";
@@ -147,20 +141,13 @@ export async function GET(req: Request) {
     status = "delayed";
     delayMinutes = 35;
     progress = 40;
-  } else if (flightQuery.startsWith("EK") || flightQuery.includes("501")) {
+  } else if (flightQuery.startsWith("EK")) {
     originCode = "BOM";
     destCode = "DXB";
     airline = "Emirates";
     airlineCode = "EK";
     status = "in_air";
     progress = 75;
-  } else if (flightQuery.startsWith("SQ")) {
-    originCode = "BLR";
-    destCode = "SIN";
-    airline = "Singapore Airlines";
-    airlineCode = "SQ";
-    status = "on_time";
-    progress = 50;
   } else {
     // Default 6E 204 (Delhi to Jaipur)
     originCode = "DEL";
@@ -210,6 +197,7 @@ export async function GET(req: Request) {
   };
 
   const flightData: FlightInfo = {
+    source: "simulated",
     id: `flight-${flightQuery}-${dateQuery}`,
     flightNumber: flightQuery,
     airline,
